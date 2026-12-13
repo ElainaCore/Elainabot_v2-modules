@@ -25,24 +25,28 @@
 
 ## 外部 AI 接入
 
-在「AI 开发 → 设置 → 外部接入」填写 **1–24 小时**并签发密钥。面板会在下方显示完整说明，包含接入地址、一次性密钥以及首次只读检查的指引。点击「复制给 AI」，将整段内容私下发给支持发起 HTTP 请求的 AI 客户端。初始状态为未授权，每次只有一枚待兑换密钥或一个有效会话。密钥明文只在签发时显示，兑成会话后沿用签发时的到期时间。重新签发、撤销、切换 HTTP 设置、关闭 AI 开发助手、热重载或重启框架都会使现有授权失效。已开始的调用可继续完成。
+在「AI 开发 → 设置 → 外部接入」填写 **1–24 小时**并签发密钥。点击「复制给 AI」，将包含接入地址、密钥和操作指引的完整说明私下交给支持发起 HTTP 请求的 AI 客户端。
+
+每次最多有一枚待兑换密钥或一个有效会话。首次成功兑换后才开始计时，并将会话绑定到当时的客户端 IP。面板会显示绑定 IP 和到期时间。如果 AI 客户端需要换出口 IP，请重新签发密钥。重新签发、撤销、切换 HTTP 设置、关闭 AI 开发助手、热重载或重启框架都会使现有授权失效。已开始的调用可继续完成。
 
 接入 API 挂载在 `/api/ext/aidev/external` 下，面板自动生成地址。从公网 IP、域名或端口映射后的地址打开后台时，接入地址沿用当前浏览器的协议、主机和端口。从本机直接打开时，面板会优先选择服务器监听的公网 IP，其次选择可用的其他网络 IP。仅监听回环时使用本机地址。若服务器位于 NAT 后，请用映射后的公网地址打开后台。
 
-远程默认使用 HTTPS。同机 HTTPS 反向代理可转发至框架的回环监听地址，并覆盖 `X-Forwarded-Proto` 为 `https`。在接入窗口开启「允许 HTTP 接入」后，也可以通过已可达的 HTTP 地址连接。HTTP 会明文传输凭据和数据，公网请使用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
+远程默认使用 HTTPS。使用同机反向代理时，由代理连接框架的回环地址，覆盖 `X-Forwarded-For` 为实际客户端 IP 和 `X-Forwarded-Proto` 为当前外部协议，并在框架配置中开启 `web.trust_forwarded_headers`。多级代理需由最靠近框架的可信代理先解析真实客户端 IP，再覆盖转发头。客户端可直连时，框架按实际连接对端绑定 IP。代理信息缺失或无法信任时，模块会拒绝接入。[MDN 转发 IP 验证说明](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address)
+
+在接入窗口开启「允许 HTTP 接入」后，也可以使用可达的 HTTP 地址。HTTP 会明文传输凭据和数据，公网请用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
 
 | 方法和路径 | 用途 | 凭据 |
 | --- | --- | --- |
-| `GET /access` | 查询授权状态、到期时间及 HTTP 设置 | 框架面板登录 |
+| `GET /access` | 查询授权状态、绑定 IP、到期时间及 HTTP 设置 | 框架面板登录 |
 | `POST /settings` | 切换 HTTP 接入，提交 `{"allow_http": true}` 或 `{"allow_http": false}` | 框架面板登录 |
 | `POST /access` | 签发并返回一次性 `key`，请求体为 `{"hours": 2}` | 框架面板登录 |
 | `DELETE /access` | 撤销当前密钥或会话 | 框架面板登录 |
-| `POST /session` | 兑换 `access_token`，无需请求体 | `Authorization: Bearer <一次性密钥>` |
+| `POST /session` | 兑换 `access_token`，从此时计时并绑定来源 IP，无需请求体 | `Authorization: Bearer <一次性密钥>` |
 | `GET /tools` | 获取 OpenAI function 工具描述与参数定义 | `Authorization: Bearer <会话令牌>` |
 | `GET /interfaces` | 列出当前框架后台路由、对应的外部工具及各路由的适用范围 | `Authorization: Bearer <会话令牌>` |
 | `POST /call` | 执行 `{"name":"工具名","arguments":{...}}` | `Authorization: Bearer <会话令牌>` |
 
-外部客户端按以下顺序请求。`expires_at` 为 Unix 时间戳（秒）。客户端可把 `/tools` 返回的 `tools` 交给支持 OpenAI function calling 的模型，并把模型的函数名和解析后的参数对象提交给 `/call`，再将 `result` 交回模型。
+外部客户端按以下顺序请求。待兑换时 `expires_at` 为 `null`，兑换成功后为 Unix 时间戳（秒）。来源 IP 与会话绑定地址不符时返回 HTTP 403。客户端可把 `/tools` 返回的 `tools` 交给支持 OpenAI function calling 的模型，并把模型的函数名和解析后的参数对象提交给 `/call`，再将 `result` 交回模型。
 
 ```sh
 BASE=https://bot.example.com:8443/api/ext/aidev/external

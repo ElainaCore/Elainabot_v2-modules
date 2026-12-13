@@ -8,12 +8,13 @@ import secrets
 import socket
 import time
 from dataclasses import dataclass
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, ip_address
 from urllib.parse import urlsplit
 
 from aiohttp import web
 from core.base.logger import EXTENSION, get_logger
 from core.plugin.web_pages import register_route, unregister_route
+from web.auth import _trust_forwarded
 
 from ..runtime import use_previous_bot_binding
 from ..services import config as aiconfig
@@ -25,15 +26,19 @@ _MAX_CALL_BODY = 768 * 1024
 _BEARER = re.compile(r"(?i:Bearer) (ead[ks]_[A-Za-z0-9_-]{43})", re.ASCII)
 _HEADERS = {"Cache-Control": "no-store"}
 _TRANSPORT_ERROR = "请使用 HTTPS，或由管理员在受信任的网络中开启 HTTP 接入。"
+_CLIENT_IP_ERROR = "无法确认客户端 IP。若使用反向代理，请检查真实 IP 转发配置。"
+_FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-IP")
 log = get_logger(EXTENSION, "ai_dev")
 
 
 @dataclass
 class _Grant:
     digest: bytes
-    expires_at: float
-    deadline: float
-    session: bool = False
+    lifetime_seconds: int
+    grant_id: str
+    client_ip: str | None = None
+    expires_at: float | None = None
+    deadline: float | None = None
 
 
 _grant: _Grant | None = None
@@ -47,7 +52,11 @@ def revoke() -> None:
 
 
 def _current_grant() -> _Grant | None:
-    if _grant is not None and time.monotonic() >= _grant.deadline:
+    if (
+        _grant is not None
+        and _grant.deadline is not None
+        and time.monotonic() >= _grant.deadline
+    ):
         revoke()
     return _grant
 
@@ -60,7 +69,7 @@ def _authenticated(request: web.Request, *, session: bool) -> _Grant | None:
     grant = _current_grant()
     authorizations = request.headers.getall("Authorization", [])
     match = _BEARER.fullmatch(authorizations[0]) if len(authorizations) == 1 else None
-    if grant is None or grant.session != session or match is None:
+    if grant is None or (grant.client_ip is not None) != session or match is None:
         return None
     return grant if secrets.compare_digest(grant.digest, _digest(match[1])) else None
 
@@ -72,14 +81,43 @@ def _available() -> bool:
     return enabled
 
 
+def _normalized_ip(host: str | None) -> IPv4Address | IPv6Address | None:
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
 def _loopback(host: str | None) -> bool:
     if host and host.rstrip(".").lower() == "localhost":
         return True
-    try:
-        ip = ip_address(host)
-    except ValueError:
-        return False
-    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+    address = _normalized_ip(host)
+    return address is not None and address.is_loopback
+
+
+def _client_ip(request: web.Request) -> str | None:
+    peer = request.transport.get_extra_info("peername") if request.transport else None
+    address = _normalized_ip(peer[0]) if isinstance(peer, tuple) and peer else None
+    if address is None:
+        return None
+
+    forwarded = any(name in request.headers for name in _FORWARDED_HEADERS)
+    if not address.is_loopback:
+        return None if forwarded else str(address)
+    if not forwarded:
+        try:
+            host = urlsplit(f"//{request.host}").hostname
+        except ValueError:
+            return None
+        return str(address) if _loopback(host) else None
+
+    # 只接受同机可信代理提供的地址。取最后一跳写入的值，跳过客户端自带的前缀。
+    if not _trust_forwarded():
+        return None
+    chain = request.headers.getall("X-Forwarded-For", [])
+    client = _normalized_ip(chain[-1].rsplit(",", 1)[-1].strip()) if chain else None
+    return str(client) if client is not None else None
 
 
 def _network_address(request: web.Request) -> str | None:
@@ -87,10 +125,7 @@ def _network_address(request: web.Request) -> str | None:
     from core.application import get_app
     from core.server.http_server import _panel_hosts
 
-    if request.secure or any(
-        name in request.headers
-        for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Proto")
-    ):
+    if request.secure or any(name in request.headers for name in _FORWARDED_HEADERS):
         return None
     try:
         if not _loopback(urlsplit(f"//{request.host}").hostname):
@@ -168,10 +203,17 @@ def _response(data: dict, status: int = 200) -> web.Response:
 
 def _status(grant: _Grant | None) -> dict:
     if grant is None:
-        return {"state": "inactive", "expires_at": None}
+        return {
+            "state": "inactive",
+            "expires_at": None,
+            "client_ip": None,
+            "grant_id": None,
+        }
     return {
-        "state": "connected" if grant.session else "pending",
+        "state": "connected" if grant.client_ip is not None else "pending",
         "expires_at": grant.expires_at,
+        "client_ip": grant.client_ip,
+        "grant_id": grant.grant_id,
     }
 
 
@@ -180,8 +222,15 @@ def _authorize(request: web.Request, *, session: bool) -> web.Response | None:
         return _response({"error": _TRANSPORT_ERROR}, 403)
     if not _available():
         return _response({"error": "AI 开发助手已停用"}, 503)
-    if _authenticated(request, session=session) is None:
+    grant = _authenticated(request, session=session)
+    if grant is None:
         return _response({"error": "凭据无效、已使用或已过期"}, 401)
+    if session:
+        client_ip = _client_ip(request)
+        if client_ip is None:
+            return _response({"error": _CLIENT_IP_ERROR}, 403)
+        if client_ip != grant.client_ip:
+            return _response({"error": "当前 IP 与兑换密钥时的 IP 不一致"}, 403)
     return None
 
 
@@ -262,10 +311,9 @@ async def _issue(request: web.Request) -> web.Response:
     hours = data.get("hours")
     if type(hours) is not int or not 1 <= hours <= 24:
         return _response({"error": "有效期必须为 1–24 小时（整数）"}, 400)
-    lifetime = hours * 3600
     key = f"eadk_{secrets.token_urlsafe(32)}"
-    _grant = _Grant(_digest(key), time.time() + lifetime, time.monotonic() + lifetime)
-    log.info("管理员已签发外部 AI 接入密钥，有效期 %s 小时", hours)
+    _grant = _Grant(_digest(key), hours * 3600, secrets.token_hex(12))
+    log.info("管理员已签发外部 AI 接入密钥，兑换后有效 %s 小时", hours)
     return _response({**_access_status(request), "key": key}, 201)
 
 
@@ -279,12 +327,17 @@ async def _exchange(request: web.Request) -> web.Response:
     denied = _authorize(request, session=False)
     if denied is not None:
         return denied
+    client_ip = _client_ip(request)
+    if client_ip is None:
+        return _response({"error": _CLIENT_IP_ERROR}, 403)
     # 换票在事件循环中的同一个同步段完成，并发请求只能成功一次。
     grant = _grant
     assert grant is not None
     token = f"eads_{secrets.token_urlsafe(32)}"
     grant.digest = _digest(token)
-    grant.session = True
+    grant.client_ip = client_ip
+    grant.expires_at = time.time() + grant.lifetime_seconds
+    grant.deadline = time.monotonic() + grant.lifetime_seconds
     log.info("外部 AI 已兑换接入会话")
     return _response(
         {"access_token": token, "token_type": "Bearer", "expires_at": grant.expires_at},

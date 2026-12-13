@@ -599,6 +599,7 @@ html, body, body *, body *::before, body *::after {
     <div class="set-row">
       <label class="set-label" for="externalHours">有效期（小时）</label>
       <input class="set-input" id="externalHours" type="number" min="1" max="24" step="1" value="1" required>
+      <div class="set-hint">首次兑换成功后开始计时，会话只允许兑换时的 IP 使用。</div>
     </div>
     <div class="set-row">
       <div class="set-modelrow" style="align-items:center;justify-content:space-between;margin-bottom:6px">
@@ -1106,6 +1107,7 @@ function showExternalKey(key=''){
     '一次性密钥：'+key,
     '以下路径拼在接入地址末尾。先 POST /session，请求头 Authorization: Bearer <一次性密钥>，取得 access_token。',
     '后续用 Authorization: Bearer <access_token>，GET /tools 查看框架工具，POST /call 发送 JSON：{"name":"framework_status","arguments":{}}。',
+    '有效期从首次兑换成功起算。兑换和后续调用都要使用同一个出口 IP。',
     '只在我明确要求时执行操作，例如查消息记录、发消息或撤回指定消息。请勿复述凭据。'
   ].join('\n'):'';
   input.scrollTop=0;
@@ -1122,10 +1124,11 @@ function renderExternalAddress(data){
 }
 function renderExternalStatus(){
   const data=externalStatus;
-  const state={inactive:'未授权',pending:'等待兑换',connected:'会话有效'};
-  $('#externalStatus').textContent=data
-    ? (state[data.state]||'')+(data.expires_at?' · 到期 '+new Date(data.expires_at*1000).toLocaleString('zh-CN'):'')
-    : '';
+  const state={inactive:'未授权',pending:'等待兑换，计时尚未开始',connected:'会话有效'};
+  const details=[state[data?.state]];
+  if(data?.client_ip)details.push('已绑定 IP '+data.client_ip);
+  if(data?.expires_at)details.push('到期 '+new Date(data.expires_at*1000).toLocaleString('zh-CN'));
+  $('#externalStatus').textContent=details.filter(Boolean).join(' · ');
   $('#externalIssue').disabled=externalBusy||!data?.available||(externalUsesNetworkAddress(data)&&!data.allow_http);
   $('#externalRevoke').disabled=externalBusy||!data||data.state==='inactive';
   $('#externalRefresh').disabled=externalBusy;
@@ -1145,7 +1148,7 @@ async function updateExternalAccess(method='GET',body,path='/access'){
     if($('#externalModal').classList.contains('show')){
       renderExternalAddress(data);
       if(data.key)showExternalKey(data.key);
-      else if(data.state!=='pending'||data.expires_at!==externalStatus?.expires_at)showExternalKey();
+      else if(data.state!=='pending'||data.grant_id!==externalStatus?.grant_id)showExternalKey();
       else if(externalKey)showExternalKey(externalKey);
       $('#externalError').textContent=data.unavailable_reason||
         (externalUsesNetworkAddress(data)&&!data.allow_http?'当前接入地址使用 HTTP。启用后可为该地址签发密钥。':'');

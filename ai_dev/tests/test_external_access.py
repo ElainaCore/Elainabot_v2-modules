@@ -22,6 +22,9 @@ from web.tools._message import shared as message_shared
 class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.enterContext(patch.object(external.aiconfig, "enabled", return_value=True))
+        self.proxy_trusted = self.enterContext(
+            patch.object(external, "_trust_forwarded", return_value=False)
+        )
         self.enterContext(patch.object(external.aiconfig, "_override_cache", None))
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(
@@ -64,23 +67,31 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 201)
         return (await response.json())["access_token"]
 
-    async def test_only_one_concurrent_exchange_succeeds_and_keeps_original_deadline(
+    async def test_concurrent_exchange_only_activates_once_and_starts_the_timer(
         self,
     ):
-        issued = await self.issue()
-        responses = await asyncio.gather(
-            *(self.exchange(issued["key"]) for _ in range(5))
-        )
+        clock = SimpleNamespace(time=Mock(return_value=50_000), monotonic=Mock(return_value=100))
+        with patch.object(external, "time", clock):
+            issued = await self.issue()
+            self.assertEqual(issued["state"], "pending")
+            self.assertIsNone(issued["expires_at"])
+            self.assertIsNone(issued["client_ip"])
+            clock.time.return_value += 30_000
+            clock.monotonic.return_value += 30_000
+            responses = await asyncio.gather(
+                *(self.exchange(issued["key"]) for _ in range(5))
+            )
+            response = await self.client.get(self.root + "/access", headers=self.admin)
+            status = await response.json()
         self.assertEqual(
             sorted(response.status for response in responses), [201, 401, 401, 401, 401]
         )
         session = await next(
             response for response in responses if response.status == 201
         ).json()
-        self.assertEqual(session["expires_at"], issued["expires_at"])
-        response = await self.client.get(self.root + "/access", headers=self.admin)
+        self.assertEqual(session["expires_at"], 80_000 + 2 * 3600)
         self.assertEqual(
-            await response.json(),
+            status,
             {
                 "success": True,
                 "state": "connected",
@@ -88,7 +99,9 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
                 "allow_http": False,
                 "network_address": None,
                 "unavailable_reason": "",
-                "expires_at": issued["expires_at"],
+                "expires_at": session["expires_at"],
+                "client_ip": "127.0.0.1",
+                "grant_id": issued["grant_id"],
             },
         )
 
@@ -127,13 +140,11 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_reissue_revoke_and_expiry(self):
-        expired = (await self.issue())["key"]
-        external._grant.deadline = time.monotonic() - 1
-        self.assertEqual((await self.exchange(expired)).status, 401)
-        old_key = (await self.issue())["key"]
+        previous = await self.issue()
         session = await self.get_token()
-        self.assertEqual((await self.exchange(old_key)).status, 401)
-        new_key = (await self.issue())["key"]
+        self.assertEqual((await self.exchange(previous["key"])).status, 401)
+        issued = await self.issue()
+        self.assertNotEqual(issued["grant_id"], previous["grant_id"])
         self.assertEqual(
             (
                 await self.client.get(
@@ -142,7 +153,7 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
             ).status,
             401,
         )
-        new_session = (await (await self.exchange(new_key)).json())["access_token"]
+        new_session = (await (await self.exchange(issued["key"])).json())["access_token"]
         self.assertEqual(
             (
                 await self.client.delete(self.root + "/access", headers=self.admin)
@@ -202,21 +213,22 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 403)
         secret = self.bearer((await self.issue())["key"])
         plaintext = {**secret, "X-Forwarded-Proto": "http"}
-        https = {**secret, "X-Forwarded-Proto": "https"}
+        https = {**secret, "X-Forwarded-Proto": "https", "X-Forwarded-For": "192.0.2.1"}
         self.assertEqual(
             (await self.client.post(self.root + "/session", headers=plaintext)).status,
             403,
         )
-        self.assertEqual(
-            (await self.client.post(self.root + "/session", headers=https)).status, 201
-        )
+        self.assertEqual((await self.client.post(self.root + "/session", headers=https)).status, 403)
+        self.proxy_trusted.return_value = True
+        self.assertEqual((await self.client.post(self.root + "/session", headers=https)).status, 201)
         request = make_mocked_request("POST", "/", headers=https)
-        request.transport.get_extra_info.return_value = ("192.0.2.1", 12345)
+        request.transport.get_extra_info.side_effect = {"peername": ("192.0.2.1", 12345)}.get
         self.assertFalse(external._secure_transport(request))
 
     async def test_admin_can_enable_http_and_switching_transport_revokes_grants(self):
         settings = self.root + "/settings"
-        plaintext = {"X-Forwarded-Proto": "http"}
+        self.proxy_trusted.return_value = True
+        plaintext = {"X-Forwarded-Proto": "http", "X-Forwarded-For": "192.0.2.20"}
         admin_http = {**self.admin, **plaintext}
         token = self.bearer(await self.get_token())
 
@@ -258,6 +270,63 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.client.get(self.root + "/tools", headers=token)).status, 401
         )
+
+    async def test_session_is_bound_to_the_observed_ip_for_every_external_route(self):
+        self.proxy_trusted.return_value = True
+        issued = await self.issue()
+        forwarded = {"X-Forwarded-Proto": "https", "X-Forwarded-For": "192.0.2.7"}
+        response = await self.client.post(
+            self.root + "/session",
+            headers={**self.bearer(issued["key"]), "X-Forwarded-Proto": "https"},
+        )
+        self.assertEqual(response.status, 403)
+        response = await self.client.post(
+            self.root + "/session", headers={**self.bearer(issued["key"]), **forwarded}
+        )
+        self.assertEqual(response.status, 201)
+        session = self.bearer((await response.json())["access_token"])
+        wrong = {**session, **forwarded, "X-Forwarded-For": "192.0.2.7, 192.0.2.23"}
+        for path in ("/tools", "/interfaces"):
+            response = await self.client.get(self.root + path, headers=wrong)
+            self.assertEqual(response.status, 403)
+            self.assertIn("IP 不一致", (await response.json())["error"])
+        with patch.object(external_tools, "resolve_call") as resolve:
+            response = await self.client.post(
+                self.root + "/call", headers=wrong, json={"name": "framework_status"}
+            )
+            self.assertEqual(response.status, 403)
+            resolve.assert_not_called()
+        duplicate_headers = [
+            *session.items(),
+            ("X-Forwarded-Proto", "https"),
+            ("X-Forwarded-For", "192.0.2.7"),
+            ("X-Forwarded-For", "192.0.2.23"),
+        ]
+        self.assertEqual(
+            (await self.client.get(self.root + "/tools", headers=duplicate_headers)).status,
+            403,
+        )
+        mapped = {**session, **forwarded, "X-Forwarded-For": "::ffff:192.0.2.7"}
+        self.assertEqual(
+            (await self.client.get(self.root + "/tools", headers=mapped)).status, 200
+        )
+        self.assertEqual((await self.exchange(issued["key"])).status, 401)
+        state = await self.client.get(self.root + "/access", headers=self.admin)
+        self.assertEqual((await state.json())["client_ip"], "192.0.2.7")
+
+    def test_direct_peer_requires_an_actual_ip_and_rejects_forged_headers(self):
+        def direct_request(**headers):
+            request = make_mocked_request("GET", "/", headers={"Host": "bot.example.test", **headers})
+            request.transport.get_extra_info.side_effect = {
+                "peername": ("198.51.100.4", 12400)
+            }.get
+            return request
+
+        self.assertEqual(external._client_ip(direct_request()), "198.51.100.4")
+        spoofed = direct_request(**{"X-Forwarded-For": "192.0.2.7"})
+        self.assertIsNone(external._client_ip(spoofed))
+        self.proxy_trusted.return_value = True
+        self.assertIsNone(external._client_ip(spoofed))
 
     def test_local_panel_prefers_public_listener_and_uses_runtime_port(self):
         listener = SimpleNamespace(
