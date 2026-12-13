@@ -25,9 +25,11 @@
 
 ## 外部 AI 接入
 
-用外部 AI 可达的地址打开框架后台，在「AI 开发 → 设置 → 外部接入」填写 **1–24 小时**并签发密钥，再用「复制给 AI」把接入地址、一次性密钥和只读检查指引私下交给支持 HTTP 请求的 AI 客户端。初始状态为未授权，每次只有一枚待兑换密钥或一个有效会话。密钥明文只在签发时显示，兑成会话后沿用签发时的到期时间。重新签发、撤销、切换 HTTP 设置、关闭 AI 开发助手、热重载或重启框架都会使现有授权失效。已开始的调用可继续完成。
+在「AI 开发 → 设置 → 外部接入」填写 **1–24 小时**并签发密钥。面板会在下方显示完整说明，包含接入地址、一次性密钥以及首次只读检查的指引。点击「复制给 AI」，将整段内容私下发给支持发起 HTTP 请求的 AI 客户端。初始状态为未授权，每次只有一枚待兑换密钥或一个有效会话。密钥明文只在签发时显示，兑成会话后沿用签发时的到期时间。重新签发、撤销、切换 HTTP 设置、关闭 AI 开发助手、热重载或重启框架都会使现有授权失效。已开始的调用可继续完成。
 
-接入 API 挂载在框架现有 Web 端口的 `/api/ext/aidev/external` 下。远程默认使用 HTTPS。同机 HTTPS 反向代理可转发至框架的回环监听地址，并覆盖 `X-Forwarded-Proto` 为 `https`。本机客户端可直接使用回环 HTTP。在受信任的网络，可在接入窗口开启「允许 HTTP 接入」，然后使用 `http://服务器IP:端口/web/` 打开后台并签发密钥。HTTP 会明文传输密钥、会话令牌和数据，公网请使用 HTTPS。代理的日志配置应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
+接入 API 挂载在 `/api/ext/aidev/external` 下，面板自动生成地址。从公网 IP、域名或端口映射后的地址打开后台时，接入地址沿用当前浏览器的协议、主机和端口。从本机直接打开时，面板会优先选择服务器监听的公网 IP，其次选择可用的其他网络 IP。仅监听回环时使用本机地址。若服务器位于 NAT 后，请用映射后的公网地址打开后台。
+
+远程默认使用 HTTPS。同机 HTTPS 反向代理可转发至框架的回环监听地址，并覆盖 `X-Forwarded-Proto` 为 `https`。在接入窗口开启「允许 HTTP 接入」后，也可以通过已可达的 HTTP 地址连接。HTTP 会明文传输凭据和数据，公网请使用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
 
 | 方法和路径 | 用途 | 凭据 |
 | --- | --- | --- |

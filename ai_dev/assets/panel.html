@@ -310,6 +310,9 @@ input,textarea,select{font-family:inherit}
 .set-modelrow select{flex:1;height:44px;border:1.5px solid var(--line);border-radius:12px;padding:0 12px;
   font-size:14px;background:var(--bg2);color:var(--ink)}
 .set-modelrow select:focus{outline:none;border-color:var(--brand)}
+#externalModal .modal-card{width:640px}
+#externalUrl{display:block;height:auto;min-height:42px;padding:10px 14px;overflow-wrap:anywhere;user-select:all}
+#externalCopyText{height:120px;padding:10px 14px;resize:vertical;line-height:1.55}
 .btn-ghost{height:44px;padding:0 16px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg2);
   color:var(--ink2);font-size:13.5px;font-weight:600;white-space:nowrap;transition:.2s}
 .btn-ghost:hover{color:var(--brand);border-color:var(--brand);background:var(--brand-soft)}
@@ -583,11 +586,11 @@ html, body, body *, body *::before, body *::after {
 <div class="modal" id="externalModal" role="dialog" aria-modal="true" aria-labelledby="externalTitle">
   <div class="modal-card">
     <h2 id="externalTitle">外部 AI 接入</h2>
-    <div class="sub">生成一次性密钥，把接入信息交给支持发 HTTP 请求的 AI。新密钥会撤销旧授权。</div>
+    <div class="sub">地址自动生成。签发密钥后，把下方的完整说明交给能发起网络请求的 AI。</div>
     <div class="set-row">
-      <label class="set-label" for="externalUrl">接入地址</label>
-      <input class="set-input" id="externalUrl" readonly>
-      <div class="set-hint">请用外部 AI 可访问的服务器地址和端口打开后台，再从这里复制接入信息。</div>
+      <span class="set-label" id="externalUrlLabel">接入地址</span>
+      <output class="set-input" id="externalUrl" aria-labelledby="externalUrlLabel"></output>
+      <div class="set-hint" id="externalUrlHint"></div>
     </div>
     <div class="set-row">
       <label class="set-label"><input id="externalAllowHttp" type="checkbox" disabled> 允许 HTTP 接入</label>
@@ -597,12 +600,13 @@ html, body, body *, body *::before, body *::after {
       <label class="set-label" for="externalHours">有效期（小时）</label>
       <input class="set-input" id="externalHours" type="number" min="1" max="24" step="1" value="1" required>
     </div>
-    <div class="set-row" id="externalKeyRow" hidden>
-      <label class="set-label" for="externalKey">一次性密钥</label>
-      <input class="set-input" id="externalKey" readonly autocomplete="off" spellcheck="false">
-      <div class="set-hint">只在签发时显示，请复制后通过私密渠道交给外部 AI。</div>
-      <button class="btn-ghost btn-sm" id="externalCopy" type="button">复制给 AI</button>
-      <textarea class="set-input" id="externalCopyText" aria-label="待复制的 AI 接入信息" rows="4" style="height:auto;min-height:90px" readonly hidden></textarea>
+    <div class="set-row">
+      <div class="set-modelrow" style="align-items:center;justify-content:space-between;margin-bottom:6px">
+        <label class="set-label" for="externalCopyText" style="margin:0">发给外部 AI 的完整说明</label>
+        <button class="btn-ghost btn-sm" id="externalCopy" type="button" disabled>复制给 AI</button>
+      </div>
+      <textarea class="set-input" id="externalCopyText" readonly spellcheck="false" placeholder="签发密钥后，接入地址、一次性密钥和操作说明会显示在这里。"></textarea>
+      <div class="set-hint">说明含一次性密钥，请私下发送给你信任的 AI 客户端。</div>
     </div>
     <div class="set-modelrow" style="align-items:center;justify-content:space-between">
       <div class="set-hint" id="externalStatus" role="status"></div>
@@ -1084,12 +1088,37 @@ $('#capabilitySave').addEventListener('click',async()=>{
 const EXTERNAL_API='/api/ext/aidev/external';
 let externalBusy=false;
 let externalStatus=null;
+let externalKey='';
 
+function externalOpenedLocally(){
+  const host=location.hostname.toLowerCase().replace(/\.$/,'');
+  return host==='localhost'||host==='[::1]'||/^127\./.test(host);
+}
+function externalUsesNetworkAddress(data){
+  return location.protocol==='http:'&&externalOpenedLocally()&&Boolean(data?.network_address);
+}
 function showExternalKey(key=''){
-  $('#externalKey').value=key;
-  $('#externalKeyRow').hidden=!key;
-  $('#externalCopyText').value='';
-  $('#externalCopyText').hidden=true;
+  externalKey=key;
+  const input=$('#externalCopyText');
+  input.value=key?[
+    '请连接我的 ElainaBot 框架。先只读检查框架运行状态，将结果告诉我，再等待我的下一条指令。',
+    '接入地址：'+$('#externalUrl').value,
+    '一次性密钥：'+key,
+    '以下路径拼在接入地址末尾。先 POST /session，请求头 Authorization: Bearer <一次性密钥>，取得 access_token。',
+    '后续用 Authorization: Bearer <access_token>，GET /tools 查看框架工具，POST /call 发送 JSON：{"name":"framework_status","arguments":{}}。',
+    '只在我明确要求时执行操作，例如查消息记录、发消息或撤回指定消息。请勿复述凭据。'
+  ].join('\n'):'';
+  input.scrollTop=0;
+  $('#externalCopy').disabled=!key;
+}
+function renderExternalAddress(data){
+  const useNetwork=externalUsesNetworkAddress(data);
+  $('#externalUrl').value=useNetwork?data.network_address:location.origin+EXTERNAL_API;
+  $('#externalUrlHint').textContent=useNetwork
+    ? '由服务器的实际监听地址生成。请确认外部 AI 能访问这个地址。'
+    : externalOpenedLocally()
+      ? '当前从本机访问。若服务经过公网端口映射，请用公网地址打开后台。'
+      : '沿用当前后台的协议、主机和端口，适用于公网及反向代理。';
 }
 function renderExternalStatus(){
   const data=externalStatus;
@@ -1097,7 +1126,7 @@ function renderExternalStatus(){
   $('#externalStatus').textContent=data
     ? (state[data.state]||'')+(data.expires_at?' · 到期 '+new Date(data.expires_at*1000).toLocaleString('zh-CN'):'')
     : '';
-  $('#externalIssue').disabled=externalBusy||!data?.available;
+  $('#externalIssue').disabled=externalBusy||!data?.available||(externalUsesNetworkAddress(data)&&!data.allow_http);
   $('#externalRevoke').disabled=externalBusy||!data||data.state==='inactive';
   $('#externalRefresh').disabled=externalBusy;
   if(!externalBusy)$('#externalAllowHttp').checked=data?.allow_http===true;
@@ -1114,9 +1143,12 @@ async function updateExternalAccess(method='GET',body,path='/access'){
     const data=await (await api(EXTERNAL_API+path,options)).json();
     if(!data.success)throw new Error(data.error||data.message||'请求失败');
     if($('#externalModal').classList.contains('show')){
+      renderExternalAddress(data);
       if(data.key)showExternalKey(data.key);
       else if(data.state!=='pending'||data.expires_at!==externalStatus?.expires_at)showExternalKey();
-      $('#externalError').textContent=data.unavailable_reason||'';
+      else if(externalKey)showExternalKey(externalKey);
+      $('#externalError').textContent=data.unavailable_reason||
+        (externalUsesNetworkAddress(data)&&!data.allow_http?'当前接入地址使用 HTTP。启用后可为该地址签发密钥。':'');
     }
     externalStatus=data;
   }catch(error){$('#externalError').textContent=error.message;}
@@ -1130,7 +1162,7 @@ function closeExternalAccess(){
 $('#externalOpen').addEventListener('click',()=>{
   showExternalKey();
   externalStatus=null;
-  $('#externalUrl').value=location.origin+EXTERNAL_API;
+  renderExternalAddress();
   $('#externalModal').classList.add('show');
   $('#externalHours').focus();
   updateExternalAccess();
@@ -1148,29 +1180,17 @@ $('#externalIssue').addEventListener('click',()=>{
 });
 $('#externalRevoke').addEventListener('click',()=>updateExternalAccess('DELETE'));
 $('#externalCopy').addEventListener('click',async()=>{
-  const key=$('#externalKey').value;
+  const key=externalKey;
   if(!key)return;
-  const text=[
-    '请连接 ElainaBot，只读取框架运行状态。',
-    '接入地址：'+$('#externalUrl').value,
-    '一次性密钥：'+key,
-    '在接入地址后添加 /session 发起 POST，请求头 Authorization 使用 Bearer 加一次性密钥。',
-    '使用返回的 access_token 作为 Bearer 凭据，GET /tools 查看工具，POST /call 调用 framework_status（arguments 为空对象）。',
-    '请勿复述或记录凭据。'
-  ].join('\n');
+  const input=$('#externalCopyText');
   try{
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText(input.value);
     toast('接入信息已复制');
   }catch{
-    if($('#externalKey').value!==key)return;
-    const input=$('#externalCopyText');
-    input.hidden=false;
-    input.value=text;
+    if(externalKey!==key)return;
     input.focus();
     input.select();
     if(document.execCommand('copy')){
-      input.value='';
-      input.hidden=true;
       $('#externalCopy').focus();
       toast('接入信息已复制');
     }else{

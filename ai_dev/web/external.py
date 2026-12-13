@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import secrets
+import socket
 import time
 from dataclasses import dataclass
 from ipaddress import ip_address
@@ -72,13 +73,68 @@ def _available() -> bool:
 
 
 def _loopback(host: str | None) -> bool:
-    if host == "localhost":
+    if host and host.rstrip(".").lower() == "localhost":
         return True
     try:
         ip = ip_address(host)
     except ValueError:
         return False
     return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
+def _network_address(request: web.Request) -> str | None:
+    """从本机直接打开后台时，为同一监听端口选一个可用的网络地址。"""
+    from core.application import get_app
+    from core.server.http_server import _panel_hosts
+
+    if request.secure or any(
+        name in request.headers
+        for name in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Proto")
+    ):
+        return None
+    try:
+        if not _loopback(urlsplit(f"//{request.host}").hostname):
+            return None
+    except ValueError:
+        return None
+    if request.transport is None:
+        return None
+    local = request.transport.get_extra_info("sockname")
+    peer = request.transport.get_extra_info("peername")
+    if not isinstance(local, tuple) or not isinstance(peer, tuple) or not _loopback(peer[0]):
+        return None
+    server = getattr(get_app(), "_http_server", None)
+    runner = getattr(server, "_runner", None)
+    if runner is None:
+        return None
+
+    port = local[1]
+    addresses = []
+    for bound in runner.addresses:
+        if not isinstance(bound, tuple) or bound[1] != port:
+            continue
+        for host in _panel_hosts(bound[0]):
+            address = ip_address(host)
+            if not (address.is_loopback or address.is_link_local or address.is_unspecified):
+                addresses.append(address)
+    if not addresses:
+        return None
+
+    preferred = None
+    if any(address.version == 4 for address in addresses):
+        try:
+            # UDP connect 只查询本机路由，无需发送探测包或访问外部服务。
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.connect(("192.0.2.1", 9))
+                preferred = ip_address(probe.getsockname()[0])
+        except OSError:
+            pass
+    address = min(
+        addresses,
+        key=lambda item: (not item.is_global, item != preferred, item.version),
+    )
+    host = f"[{address}]" if address.version == 6 else str(address)
+    return f"http://{host}:{port}{_PREFIX}"
 
 
 def _secure_transport(request: web.Request) -> bool:
@@ -165,6 +221,7 @@ def _access_status(request: web.Request) -> dict:
         **_status(_current_grant()),
         "available": enabled and transport_allowed,
         "allow_http": allow_http,
+        "network_address": _network_address(request),
         "unavailable_reason": unavailable_reason,
     }
 

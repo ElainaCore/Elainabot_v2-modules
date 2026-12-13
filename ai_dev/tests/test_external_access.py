@@ -86,6 +86,7 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
                 "state": "connected",
                 "available": True,
                 "allow_http": False,
+                "network_address": None,
                 "unavailable_reason": "",
                 "expires_at": issued["expires_at"],
             },
@@ -257,6 +258,42 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.client.get(self.root + "/tools", headers=token)).status, 401
         )
+
+    def test_local_panel_prefers_public_listener_and_uses_runtime_port(self):
+        listener = SimpleNamespace(
+            addresses=[("0.0.0.0", 5281), ("10.1.2.9", 5280)],
+        )
+        app = SimpleNamespace(_http_server=SimpleNamespace(_runner=listener))
+        addresses = ["192.168.1.20", "93.184.216.34"]
+
+        def request(host, **headers):
+            result = make_mocked_request("GET", "/", headers={"Host": host, **headers})
+            result.transport.get_extra_info.side_effect = {
+                "sockname": ("127.0.0.1", 5281), "peername": ("127.0.0.1", 42113)
+            }.get
+            return result
+
+        with (
+            patch("core.application.get_app", return_value=app),
+            patch("core.server.http_server._panel_hosts", return_value=addresses),
+        ):
+            prefix = "/api/ext/aidev/external"
+            self.assertEqual(
+                external._network_address(request("localhost:5281")),
+                "http://93.184.216.34:5281" + prefix,
+            )
+            self.assertIsNone(external._network_address(request("bot.example.test:8443")))
+            self.assertIsNone(
+                external._network_address(request("localhost:5281", **{"X-Forwarded-Proto": "https"}))
+            )
+            listener.addresses = [("::", 5281, 0, 0)]
+            addresses[:] = ["fd00::20"]
+            self.assertEqual(
+                external._network_address(request("[::1]:5281")),
+                "http://[fd00::20]:5281" + prefix,
+            )
+            addresses[:] = ["127.0.0.1"]
+            self.assertIsNone(external._network_address(request("localhost:5281")))
 
     async def test_tool_calls_are_validated_and_dispatch_to_framework(self):
         headers = self.bearer(await self.get_token())
