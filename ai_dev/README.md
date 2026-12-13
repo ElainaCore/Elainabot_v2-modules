@@ -31,7 +31,15 @@
 
 接入 API 挂载在 `/api/ext/aidev/external` 下，面板自动生成地址。从公网 IP、域名或端口映射后的地址打开后台时，接入地址沿用当前浏览器的协议、主机和端口。从本机直接打开时，面板会优先选择服务器监听的公网 IP，其次选择可用的其他网络 IP。仅监听回环时使用本机地址。若服务器位于 NAT 后，请用映射后的公网地址打开后台。
 
-远程默认使用 HTTPS。使用同机反向代理时，由代理连接框架的回环地址，覆盖 `X-Forwarded-For` 为实际客户端 IP 和 `X-Forwarded-Proto` 为当前外部协议，并在框架配置中开启 `web.trust_forwarded_headers`。多级代理需由最靠近框架的可信代理先解析真实客户端 IP，再覆盖转发头。客户端可直连时，框架按实际连接对端绑定 IP。代理信息缺失或无法信任时，模块会拒绝接入。[MDN 转发 IP 验证说明](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address)
+远程默认使用 HTTPS。直连时，模块使用实际连接对端的 IP。有反向代理时，请将框架端口仅绑定回环，由同机代理提供公网入口，再开启框架配置 `web.trust_forwarded_headers`。单层代理可覆盖 `X-Forwarded-For` 为实际客户端 IP，并覆盖 `X-Forwarded-Proto` 为当前外部协议。该方式要求 `X-Forwarded-For` 只有一个地址。代理链、重复地址头和原始 CDN 访客头均无法作为绑定依据。[MDN 转发 IP 验证说明](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address)
+
+### CDN 或多层代理
+
+1. 由源站认证 CDN 回源，再从已认证的连接恢复访客 IP。Cloudflare 可使用专属于该站点的回源 mTLS，或使用 Tunnel 并关闭源站的公网直连入口。使用 Cloudflare 时，请保留访客的原始 IPv6，避免用 Pseudo IPv4 覆盖原始地址。[Cloudflare 回源信任要求](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers)
+2. 为框架进程设置环境变量 `ELAINA_AI_DEV_PROXY_SECRET`，使用一份独立的随机值，例如 `python -c "import secrets; print(secrets.token_urlsafe(32))"`。令牌仅存放在服务端。
+3. 由最靠近框架的同机代理覆盖 `X-Elaina-Proxy-Token` 为相同的令牌，覆盖 `X-Elaina-Client-IP` 为已验证的真实访客 IP。代理同时覆盖 `X-Forwarded-For` 为该 IP，覆盖 `X-Forwarded-Proto` 为实际外部协议。Nginx 可在可信回源链路上用 Real IP 模块恢复 `$remote_addr`，再把它填入两个 IP 头。[Nginx Real IP 配置](https://nginx.org/en/docs/http/ngx_http_realip_module.html)
+
+框架启用代理令牌后，所有代理接入都必须通过同机验证。单一地址、代理令牌或可信来源缺失时，兑换和会话调用会返回 HTTP 403。代理日志应省略 `X-Elaina-Proxy-Token`，该令牌也应留在代理与框架之间。
 
 在接入窗口开启「允许 HTTP 接入」后，也可以使用可达的 HTTP 地址。HTTP 会明文传输凭据和数据，公网请用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
 

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import os
 import tempfile
 import time
 import unittest
@@ -25,6 +26,8 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.proxy_trusted = self.enterContext(
             patch.object(external, "_trust_forwarded", return_value=False)
         )
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop(external._PROXY_SECRET_ENV, None)
         self.enterContext(patch.object(external.aiconfig, "_override_cache", None))
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(
@@ -285,7 +288,7 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status, 201)
         session = self.bearer((await response.json())["access_token"])
-        wrong = {**session, **forwarded, "X-Forwarded-For": "192.0.2.7, 192.0.2.23"}
+        wrong = {**session, **forwarded, "X-Forwarded-For": "192.0.2.23"}
         for path in ("/tools", "/interfaces"):
             response = await self.client.get(self.root + path, headers=wrong)
             self.assertEqual(response.status, 403)
@@ -305,6 +308,10 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (await self.client.get(self.root + "/tools", headers=duplicate_headers)).status,
             403,
+        )
+        chain = {**wrong, "X-Forwarded-For": "192.0.2.7, 192.0.2.23"}
+        self.assertEqual(
+            (await self.client.get(self.root + "/tools", headers=chain)).status, 403
         )
         mapped = {**session, **forwarded, "X-Forwarded-For": "::ffff:192.0.2.7"}
         self.assertEqual(
@@ -327,6 +334,80 @@ class ExternalAccessTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(external._client_ip(spoofed))
         self.proxy_trusted.return_value = True
         self.assertIsNone(external._client_ip(spoofed))
+
+    async def test_shared_cdn_edge_uses_the_verified_client_ip_for_binding(self):
+        self.proxy_trusted.return_value = True
+        secret = "test_environment_proxy_secret_do_not_use"
+        issued = await self.issue()
+        key = self.bearer(issued["key"])
+        cdn = {
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-For": "198.51.100.91",
+            "CF-Connecting-IP": "192.0.2.10",
+            "CDN-Loop": "cloudflare",
+        }
+        session_path = self.root + "/session"
+        tools_path = self.root + "/tools"
+        response = await self.client.post(session_path, headers={**key, **cdn})
+        self.assertEqual(response.status, 403)
+
+        os.environ[external._PROXY_SECRET_ENV] = secret
+        plain = {"X-Forwarded-Proto": "https", "X-Forwarded-For": "192.0.2.10"}
+        response = await self.client.post(session_path, headers={**key, **plain})
+        self.assertEqual(response.status, 403)
+        proxy = {**cdn, external._PROXY_TOKEN_HEADER: secret}
+        spoofed_token = {
+            **proxy,
+            external._PROXY_TOKEN_HEADER: "not_the_secret_even_though_the_format_matches",
+            external._PROXY_IP_HEADER: "192.0.2.10",
+        }
+        response = await self.client.post(session_path, headers={**key, **spoofed_token})
+        self.assertEqual(response.status, 403)
+        response = await self.client.post(
+            session_path, headers={**key, **proxy, external._PROXY_IP_HEADER: "192.0.2.10"}
+        )
+        self.assertEqual(response.status, 201)
+        session = self.bearer((await response.json())["access_token"])
+
+        for address, expected in (("::ffff:192.0.2.10", 200), ("192.0.2.11", 403)):
+            # 伪造 CF-Connecting-IP 不影响绑定，即使两个访客共用同一个 CDN 节点。
+            headers = {**session, **proxy, external._PROXY_IP_HEADER: address}
+            response = await self.client.get(tools_path, headers=headers)
+            self.assertEqual(response.status, expected)
+        response = await self.client.get(
+            tools_path,
+            headers=[
+                *{**session, **proxy}.items(),
+                (external._PROXY_IP_HEADER, "192.0.2.10"),
+                (external._PROXY_IP_HEADER, "192.0.2.11"),
+            ],
+        )
+        self.assertEqual(response.status, 403)
+        status = await self.client.get(self.root + "/access", headers=self.admin)
+        self.assertEqual((await status.json())["client_ip"], "192.0.2.10")
+
+    def test_cdn_and_proxy_claims_from_a_nonlocal_peer_are_rejected(self):
+        self.proxy_trusted.return_value = True
+        secret = "test_environment_proxy_secret_do_not_use"
+        os.environ[external._PROXY_SECRET_ENV] = secret
+        for fields in (
+            {"True-Client-IP": "192.0.2.10"},
+            {"CF-Ray": "example"},
+            {"Fastly-Client-IP": "192.0.2.10"},
+            {external._PROXY_TOKEN_HEADER: secret, external._PROXY_IP_HEADER: "192.0.2.10"},
+        ):
+            request = make_mocked_request("GET", "/", headers=fields)
+            request.transport.get_extra_info.side_effect = {
+                "peername": ("198.51.100.91", 12400)
+            }.get
+            self.assertIsNone(external._client_ip(request))
+
+    def test_proxy_address_must_be_an_actual_non_proxy_address(self):
+        self.proxy_trusted.return_value = True
+        for value in ("", "unknown", "127.0.0.1", "0.0.0.0", "241.1.2.3", "224.0.0.1", "fe80::10%2"):
+            request = make_mocked_request("GET", "/", headers={"X-Forwarded-For": value})
+            request.transport.get_extra_info.side_effect = {"peername": ("127.0.0.1", 12400)}.get
+            self.assertIsNone(external._client_ip(request), value)
 
     def test_local_panel_prefers_public_listener_and_uses_runtime_port(self):
         listener = SimpleNamespace(

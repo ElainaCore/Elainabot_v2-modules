@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import re
 import secrets
 import socket
@@ -26,8 +27,29 @@ _MAX_CALL_BODY = 768 * 1024
 _BEARER = re.compile(r"(?i:Bearer) (ead[ks]_[A-Za-z0-9_-]{43})", re.ASCII)
 _HEADERS = {"Cache-Control": "no-store"}
 _TRANSPORT_ERROR = "请使用 HTTPS，或由管理员在受信任的网络中开启 HTTP 接入。"
-_CLIENT_IP_ERROR = "无法确认客户端 IP。若使用反向代理，请检查真实 IP 转发配置。"
-_FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Proto", "X-Real-IP")
+_CLIENT_IP_ERROR = "无法确认客户端 IP。请检查反向代理或 CDN 的真实 IP 转发配置。"
+_PROXY_SECRET_ENV = "ELAINA_AI_DEV_PROXY_SECRET"
+_PROXY_TOKEN_HEADER = "X-Elaina-Proxy-Token"
+_PROXY_IP_HEADER = "X-Elaina-Client-IP"
+_PROXY_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}", re.ASCII)
+_CDN_HEADERS = (
+    "CDN-Loop",
+    "CF-Connecting-IP",
+    "CF-Connecting-IPv6",
+    "CF-Pseudo-IPv4",
+    "CF-Ray",
+    "True-Client-IP",
+    "Fastly-Client-IP",
+)
+_FORWARDED_HEADERS = (
+    "Forwarded",
+    "X-Forwarded-For",
+    "X-Forwarded-Proto",
+    "X-Real-IP",
+    _PROXY_TOKEN_HEADER,
+    _PROXY_IP_HEADER,
+    *_CDN_HEADERS,
+)
 log = get_logger(EXTENSION, "ai_dev")
 
 
@@ -96,6 +118,37 @@ def _loopback(host: str | None) -> bool:
     return address is not None and address.is_loopback
 
 
+def _forwarded_client_ip(request: web.Request) -> str | None:
+    proxy_secret = os.environ.get(_PROXY_SECRET_ENV)
+    if proxy_secret is not None:
+        tokens = request.headers.getall(_PROXY_TOKEN_HEADER, [])
+        if (
+            _PROXY_TOKEN.fullmatch(proxy_secret) is None
+            or len(tokens) != 1
+            or _PROXY_TOKEN.fullmatch(tokens[0]) is None
+            or not secrets.compare_digest(proxy_secret, tokens[0])
+        ):
+            return None
+        values = request.headers.getall(_PROXY_IP_HEADER, [])
+    else:
+        if any(
+            name in request.headers
+            for name in (_PROXY_TOKEN_HEADER, _PROXY_IP_HEADER, *_CDN_HEADERS)
+        ):
+            return None
+        # 单层代理必须覆盖这个字段。代理链的末端可能是多名访客共用的 CDN 节点。
+        values = request.headers.getall("X-Forwarded-For", [])
+
+    if len(values) != 1 or "%" in values[0]:
+        return None
+    client = _normalized_ip(values[0].strip())
+    if client is None or client.is_unspecified or client.is_loopback or client.is_multicast:
+        return None
+    if client.version == 4 and client.is_reserved:
+        return None
+    return str(client)
+
+
 def _client_ip(request: web.Request) -> str | None:
     peer = request.transport.get_extra_info("peername") if request.transport else None
     address = _normalized_ip(peer[0]) if isinstance(peer, tuple) and peer else None
@@ -112,12 +165,9 @@ def _client_ip(request: web.Request) -> str | None:
             return None
         return str(address) if _loopback(host) else None
 
-    # 只接受同机可信代理提供的地址。取最后一跳写入的值，跳过客户端自带的前缀。
     if not _trust_forwarded():
         return None
-    chain = request.headers.getall("X-Forwarded-For", [])
-    client = _normalized_ip(chain[-1].rsplit(",", 1)[-1].strip()) if chain else None
-    return str(client) if client is not None else None
+    return _forwarded_client_ip(request)
 
 
 def _network_address(request: web.Request) -> str | None:
