@@ -1,5 +1,6 @@
 """框架运行时路由与现有开放平台管理页使用的请求模板。"""
 
+
 def _entry(target, category, method, route, name='', **fields):
     return {
         'id': f'{target}:{method}:{route}',
@@ -223,7 +224,13 @@ PLATFORM_CATALOG = [
         '/cgi-bin/v2/bot_dev_setting/query',
         {'bot_appid': None, 'filter': {'ip_whitelist_info': 1, 'connect_info': 1, 'event': 1, 'sensitive_alert': 1}},
     ),
-    _platform(_DEV, '查询事件订阅列表', '/cgi-bin/v2/event_subscirption/list', {'bot_appid': None}),
+    _platform(
+        _DEV,
+        '查询事件订阅列表',
+        '/cgi-bin/v2/event_subscirption/list',
+        {'bot_appid': None},
+        note='使用返回的 events 中的 id 配置订阅，is_subscribed 表示当前是否已订阅。可在「官方接口」搜索事件名查看群状态变更示例。',
+    ),
     _platform(
         _DEV,
         '修改接入方式和事件订阅',
