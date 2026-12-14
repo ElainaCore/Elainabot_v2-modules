@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>机器人接口工具 · ElainaBot</title>
+  <link rel="stylesheet" href="/api/ext/bot-api-tool/panel.css">
+  <script type="module" src="/api/ext/bot-api-tool/panel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">&lt;/&gt;</span>
+      <div><h1>机器人接口工具</h1><p>QQ 机器人开放平台</p></div>
+    </div>
+    <div class="bot-picker">
+      <label for="bot">当前机器人</label>
+      <select id="bot"><option value="">暂无运行中的机器人</option></select>
+      <button id="refresh-bots" type="button" title="刷新机器人" aria-label="刷新机器人">↻</button>
+    </div>
+  </header>
+  <p id="startup" class="startup" role="status">正在载入接口目录…</p>
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar" aria-label="接口目录">
+      <button id="new-request" type="button" class="primary new-request">＋ 新建接口</button>
+      <div class="panel catalog">
+        <div class="catalog-controls">
+          <div class="segmented catalog-tabs" aria-label="接口来源">
+            <button type="button" data-library="official" aria-pressed="true">官方接口 <span id="official-count"></span></button>
+            <button type="button" data-library="framework" aria-pressed="false">框架接口 <span id="framework-count"></span></button>
+            <button type="button" data-library="platform" aria-pressed="false">平台管理 <span id="platform-count"></span></button>
+            <button type="button" data-library="saved" aria-pressed="false">已保存 <span id="saved-count"></span></button>
+          </div>
+          <label class="search">
+            <span aria-hidden="true">⌕</span><input type="search" id="search" placeholder="搜索名称、路由、字段或事件" aria-label="搜索接口">
+          </label>
+          <label id="limited-filter" class="catalog-filter"><input id="limited-only" type="checkbox">只看受限接口</label>
+          <button id="refresh-framework" type="button" hidden>刷新框架路由</button>
+        </div>
+        <div id="catalog-list" class="catalog-list"></div>
+      </div>
+    </aside>
+    <main class="workbench">
+      <section id="quick-tests" class="panel quick-tests" aria-label="快捷测试" hidden>
+        <strong>快捷测试</strong><div id="quick-buttons"></div>
+      </section>
+      <div class="columns">
+        <section class="panel request" aria-labelledby="request-title">
+          <div class="section-heading request-heading">
+            <div>
+              <p id="category" class="context"></p>
+              <h2 id="request-title">新建接口</h2>
+            </div>
+            <div class="request-actions">
+              <a id="docs" href="https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html" target="_blank" rel="noopener noreferrer">查看文档 ↗</a>
+              <button id="delete" class="danger subtle" type="button" hidden>删除</button>
+              <button id="save" type="button">保存接口</button>
+            </div>
+          </div>
+          <form id="request-form" autocomplete="off" novalidate>
+            <div class="request-line">
+              <select id="method" aria-label="HTTP 方法"></select>
+              <input id="route" class="mono" aria-label="API 路由" placeholder="/v2/groups/{group_openid}/messages" spellcheck="false">
+              <button class="primary send" id="send" type="submit">发送请求</button>
+            </div>
+            <div class="context-line">
+              <label>目标 <select id="target" aria-label="请求目标">
+                <option value="qq">QQ OpenAPI</option><option value="framework">框架接口</option><option value="platform">平台管理</option>
+              </select></label>
+              <label>请求机器人 <select id="request-bot" aria-label="请求机器人"></select></label>
+              <span id="effective-bot" class="effective-bot" title="当前请求的机器人"></span>
+              <label data-qq-option>环境 <select id="origin">
+                <option value="auto">跟随机器人</option><option value="production">正式环境</option>
+                <option value="legacy">旧版正式环境</option><option value="sandbox">沙箱环境</option>
+              </select></label>
+              <label data-qq-option>鉴权 <select id="auth">
+                <option value="bot">机器人凭证</option><option value="manual">手动请求头</option>
+              </select></label>
+              <span id="host" class="mono" title="请求域名"></span>
+            </div>
+            <p id="endpoint-note" class="endpoint-note" hidden></p>
+            <div id="related-events" class="related-events" hidden></div>
+            <div id="path-block" class="path-block" hidden><h3>路径参数</h3><div id="path-fields" class="path-fields"></div></div>
+            <div class="tabbar" aria-label="设置请求">
+              <button type="button" data-request-tab="body" aria-pressed="true" aria-controls="body-pane">请求体</button>
+              <button type="button" data-request-tab="query" aria-pressed="false" aria-controls="query-pane">查询参数</button>
+              <button type="button" data-request-tab="headers" aria-pressed="false" aria-controls="headers-pane">请求头</button>
+            </div>
+            <div id="body-pane" class="tab-pane">
+              <div class="body-toolbar">
+                <select id="body-mode" aria-label="请求体格式">
+                  <option value="none">无请求体</option><option value="json">application/json</option><option value="multipart">multipart/form-data</option>
+                </select>
+                <div id="editor-mode" class="segmented" aria-label="请求体编辑模式">
+                  <button type="button" data-edit="form" aria-pressed="true">可视化</button>
+                  <button type="button" data-edit="code" aria-pressed="false">JSON</button>
+                </div>
+              </div>
+              <div id="body-editors">
+                <div id="example-bar" class="example-bar">
+                  <select id="examples" aria-label="请求体示例" hidden></select>
+                  <select id="known-fields" aria-label="添加内置字段" hidden></select>
+                  <button id="format" class="subtle" type="button" hidden>格式化 JSON</button>
+                </div>
+                <div id="tree-editor" class="tree-editor" aria-label="可视化 JSON 编辑器"></div>
+                <textarea id="json-code" class="json-code mono" aria-label="JSON 源码" spellcheck="false" placeholder="{}" hidden></textarea>
+                <div id="multipart" class="file-pick" hidden>
+                  <label>文件字段 <input id="file-field" value="file_image" placeholder="file_image"></label>
+                  <label>测试附件 <input id="file" type="file"></label>
+                  <button id="clear-file" type="button" class="subtle" hidden>移除附件</button>
+                </div>
+              </div>
+              <p id="empty-body" class="muted empty" hidden>此请求没有请求体。可从上方选择 JSON 或 multipart/form-data。</p>
+            </div>
+            <div id="query-pane" class="tab-pane" hidden>
+              <p class="muted tab-note">路由中的查询字符串会与这里的参数合并。</p>
+              <div id="query-rows"></div><button type="button" data-add-pair="query">＋ 添加参数</button>
+            </div>
+            <div id="headers-pane" class="tab-pane" hidden>
+              <p class="muted tab-note" id="headers-note">选用机器人凭证时，框架自动填写 Authorization。手动凭证与 Cookie 仅用于本次测试。</p>
+              <div id="headers-rows"></div><button id="add-header" type="button" data-add-pair="headers">＋ 添加请求头</button>
+            </div>
+            <p id="request-error" class="request-error" role="alert" hidden></p>
+          </form>
+        </section>
+        <section class="panel response" aria-labelledby="response-title">
+          <div class="section-heading response-heading">
+            <div><h2 id="response-title">响应</h2><div id="response-meta" class="response-meta" aria-live="polite"></div></div>
+            <button id="copy-response" type="button" hidden>复制</button>
+          </div>
+          <div id="response-empty" class="response-empty" role="status">
+            <span aria-hidden="true">&gt;_</span><strong>等待发送请求</strong><p>发送后可查看 HTTP 状态、响应体和响应头。</p>
+          </div>
+          <div id="response-content" hidden>
+            <div class="tabbar" aria-label="查看响应">
+              <button type="button" data-response-tab="body" aria-pressed="true" aria-controls="response-body">响应体</button>
+              <button type="button" data-response-tab="headers" aria-pressed="false" aria-controls="response-headers">响应头</button>
+            </div>
+            <p id="response-url" class="response-url mono"></p>
+            <p id="response-truncated" class="endpoint-note" hidden>响应超过 1 MiB，显示前 1 MiB。</p>
+            <pre id="response-body" class="mono"></pre>
+            <dl id="response-headers" hidden></dl>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="save-dialog" aria-labelledby="save-title">
+    <form id="save-form" autocomplete="off">
+      <h2 id="save-title">保存接口</h2>
+      <label>接口名称<input id="preset-name" maxlength="80" required></label>
+      <label>快捷测试按钮名称<input id="quick-label" maxlength="36" placeholder="留空时仅保存接口"></label>
+      <p id="save-bot" class="muted"></p>
+      <p class="muted">手动填写的凭证、Cookie 和文件附件需在测试前重新填写。</p>
+      <p id="save-error" class="request-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel-save" type="button">取消</button>
+        <button id="save-copy" type="submit" value="copy" hidden>另存为副本</button>
+        <button id="save-confirm" class="primary" type="submit" value="save">保存接口</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
