@@ -771,10 +771,14 @@ def normalize_config(value: dict | None) -> dict:
 
 
 class AIService:
+    supports_model_timeout = True
+
     def __init__(self, config: dict, save_callback, data_dir: str = ''):
         self._config = normalize_config(config)
         self._save_callback = save_callback
         self._lock = asyncio.Lock()
+        self._chat_session: aiohttp.ClientSession | None = None
+        self._cooldowns: dict[tuple[str, str], float] = {}
         self._health: dict[tuple[str, str], dict] = {}
         for provider in self._config.get('providers', []):
             for model, health in (provider.get('health') or {}).items():
@@ -801,9 +805,17 @@ class AIService:
             pass
 
     async def close(self) -> None:
+        if self._chat_session is not None:
+            await self._chat_session.close()
         await self.runtime.stop()
         await self.public_tools.close()
         self.tool_registry.clear()
+
+    def _chat_http(self) -> aiohttp.ClientSession:
+        """复用连接，认证只随当前请求发送，禁止跨请求保存 Cookie。"""
+        if self._chat_session is None or self._chat_session.closed:
+            self._chat_session = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
+        return self._chat_session
 
     def register_plugin_tools(
         self, plugin_name: str, tools: list[dict], handler: ToolHandler | None = None,
@@ -978,6 +990,7 @@ class AIService:
             merged = copy.deepcopy(self._config)
             merged.update(value)
             self._config = normalize_config(merged)
+            self._cooldowns.clear()
             self.audit.set_include_content(self._config.get('audit_include_content', False))
             self._save_callback(self._config)
             return self.config(public=True, section=section)
@@ -1322,17 +1335,15 @@ class AIService:
             provider, 'chat_path', model=str(payload.get('model') or ''),
         )
         timeout = aiohttp.ClientTimeout(total=self._config['request_timeout'])
+        body = json.dumps(request_payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         attempt_id = self.audit.attempt_start(
-            run_id, provider, str(payload.get('model') or ''), payload,
+            run_id, provider, str(payload.get('model') or ''), payload, request_bytes=len(body),
         ) if run_id else ''
         started = time.perf_counter()
         try:
-            async with (
-                aiohttp.ClientSession(timeout=timeout) as session,
-                session.post(
-                    endpoint, headers=headers, json=request_payload
-                ) as response,
-            ):
+            async with self._chat_http().post(
+                endpoint, headers=headers, data=body, timeout=timeout,
+            ) as response:
                 first_byte_ms = round((time.perf_counter() - started) * 1000)
                 raw = await response.text()
                 if response.status < 200 or response.status >= 300:
@@ -1346,7 +1357,7 @@ class AIService:
         except (aiohttp.ClientError, TimeoutError, asyncio.TimeoutError) as error:
             if run_id:
                 self.audit.attempt_finish(
-                    run_id, attempt_id, status='error', http_status=None, error=str(error),
+                    run_id, attempt_id, status='error', http_status=None, error=str(error) or type(error).__name__,
                 )
             raise
         try:
@@ -1359,13 +1370,15 @@ class AIService:
                 data = _gemini_to_openai(data)
             elif provider.get('api_type') == 'openai_responses':
                 data = _responses_to_chat(data)
-        except json.JSONDecodeError as error:
+        except (json.JSONDecodeError, AIProviderError) as error:
             if run_id:
                 self.audit.attempt_finish(
                     run_id, attempt_id, status='error', http_status=response.status,
-                    response=raw, error='invalid JSON', ttfb_ms=first_byte_ms,
+                    response=raw, error=str(error) if isinstance(error, AIProviderError) else 'invalid JSON', ttfb_ms=first_byte_ms,
                     response_headers=dict(response.headers),
                 )
+            if isinstance(error, AIProviderError):
+                raise
             raise AIProviderError('接口返回了无效 JSON') from error
         if run_id:
             self.audit.attempt_finish(
@@ -1409,121 +1422,122 @@ class AIService:
         timeout = aiohttp.ClientTimeout(total=self._config['request_timeout'])
 
         for attempt in range(3):
-            attempt_id = self.audit.attempt_start(run_id, provider, model, payload) if run_id else ''
+            body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            attempt_id = self.audit.attempt_start(
+                run_id, provider, model, payload, request_bytes=len(body),
+            ) if run_id else ''
             request_started = time.perf_counter()
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(
-                    _provider_endpoint(provider, 'chat_path', model=model),
-                    headers=headers,
-                    json=payload,
-                ) as response:
-                    if response.status < 200 or response.status >= 300:
-                        raw = await response.text()
-                        elapsed = round((time.perf_counter() - request_started) * 1000)
-                        if run_id:
-                            self.audit.attempt_finish(
-                                run_id, attempt_id, status='error', http_status=response.status,
-                                response=raw, error=f'HTTP {response.status}', ttfb_ms=elapsed,
-                                response_headers=dict(response.headers),
-                            )
-                        if (
-                            attempt < 2 and response.status in {400, 422}
-                            and 'max_tokens' in raw.lower()
-                            and 'max_tokens' in payload
-                        ):
-                            payload['max_completion_tokens'] = payload.pop('max_tokens')
-                            continue
-                        if attempt < 2 and response.status in {400, 422} and 'temperature' in raw.lower() and 'temperature' in payload:
-                            payload.pop('temperature')
-                            continue
-                        raise AIProviderError(f'HTTP {response.status}: {raw[:300]}')
+            async with self._chat_http().post(
+                _provider_endpoint(provider, 'chat_path', model=model),
+                headers=headers, data=body, timeout=timeout,
+            ) as response:
+                if response.status < 200 or response.status >= 300:
+                    raw = await response.text()
+                    elapsed = round((time.perf_counter() - request_started) * 1000)
+                    if run_id:
+                        self.audit.attempt_finish(
+                            run_id, attempt_id, status='error', http_status=response.status,
+                            response=raw, error=f'HTTP {response.status}', ttfb_ms=elapsed,
+                            response_headers=dict(response.headers),
+                        )
+                    if (
+                        attempt < 2 and response.status in {400, 422}
+                        and 'max_tokens' in raw.lower()
+                        and 'max_tokens' in payload
+                    ):
+                        payload['max_completion_tokens'] = payload.pop('max_tokens')
+                        continue
+                    if attempt < 2 and response.status in {400, 422} and 'temperature' in raw.lower() and 'temperature' in payload:
+                        payload.pop('temperature')
+                        continue
+                    raise AIProviderError(f'HTTP {response.status}: {raw[:300]}')
 
-                    yield {'type': 'meta', 'provider_id': provider['id'],
-                           'provider_name': provider['name'], 'model': model}
-                    content_type = response.headers.get('Content-Type', '').lower()
-                    if 'event-stream' not in content_type and 'ndjson' not in content_type:
-                        raw = await response.text()
-                        elapsed = round((time.perf_counter() - request_started) * 1000)
-                        try:
-                            data = json.loads(raw)
-                        except json.JSONDecodeError as error:
-                            raise AIProviderError('stream response was not valid JSON') from error
-                        content = (data.get('choices') or [{}])[0].get('message', {}).get('content', '')
-                        if isinstance(content, list):
-                            content = ''.join(
-                                str(part.get('text') or '') for part in content
-                                if isinstance(part, dict)
-                            )
-                        content = _strip_hidden_reasoning(str(content or ''))
-                        if content:
-                            yield {'type': 'delta', 'text': content}
-                        if run_id:
-                            self.audit.attempt_finish(
-                                run_id, attempt_id, status='success', http_status=response.status,
-                                response=data, usage=data.get('usage') or {}, ttfb_ms=elapsed,
-                                response_headers=dict(response.headers),
-                            )
-                        yield {'type': 'done', 'usage': data.get('usage') or {}}
-                        return
-
-                    usage = {}
-                    saw_delta = False
-                    response_text = []
-                    first_token_ms = None
-                    output_filter = _HiddenReasoningFilter()
-                    async for raw_line in response.content:
-                        line = raw_line.decode('utf-8', errors='replace').strip()
-                        if not line or line.startswith(':'):
-                            continue
-                        if line.startswith('data:'):
-                            line = line[5:].strip()
-                        if line == '[DONE]':
-                            break
-                        try:
-                            event = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if event.get('error'):
-                            raise AIProviderError(str(event['error']))
-                        usage = event.get('usage') or usage
-                        choices = event.get('choices') or []
-                        if not choices:
-                            continue
-                        delta = (choices[0] or {}).get('delta') or {}
-                        content = delta.get('content', '')
-                        if isinstance(content, list):
-                            content = ''.join(
-                                str(part.get('text') or '') for part in content
-                                if isinstance(part, dict)
-                            )
-                        if content:
-                            content = output_filter.feed(str(content))
-                        if content:
-                            if first_token_ms is None:
-                                first_token_ms = round((time.perf_counter() - request_started) * 1000)
-                            saw_delta = True
-                            response_text.append(content)
-                            yield {'type': 'delta', 'text': content}
-                    tail = output_filter.finish()
-                    if tail:
-                        if first_token_ms is None:
-                            first_token_ms = round((time.perf_counter() - request_started) * 1000)
-                        saw_delta = True
-                        response_text.append(tail)
-                        yield {'type': 'delta', 'text': tail}
-                    if not saw_delta:
-                        raise AIProviderError('stream response contained no text')
-                    self._health[(provider['id'], model)] = {
-                        'ok': True, 'error': '', 'checked_at': int(time.time()),
-                    }
+                yield {'type': 'meta', 'provider_id': provider['id'],
+                       'provider_name': provider['name'], 'model': model}
+                content_type = response.headers.get('Content-Type', '').lower()
+                if 'event-stream' not in content_type and 'ndjson' not in content_type:
+                    raw = await response.text()
+                    elapsed = round((time.perf_counter() - request_started) * 1000)
+                    try:
+                        data = json.loads(raw)
+                    except json.JSONDecodeError as error:
+                        raise AIProviderError('stream response was not valid JSON') from error
+                    content = (data.get('choices') or [{}])[0].get('message', {}).get('content', '')
+                    if isinstance(content, list):
+                        content = ''.join(
+                            str(part.get('text') or '') for part in content
+                            if isinstance(part, dict)
+                        )
+                    content = _strip_hidden_reasoning(str(content or ''))
+                    if content:
+                        yield {'type': 'delta', 'text': content}
                     if run_id:
                         self.audit.attempt_finish(
                             run_id, attempt_id, status='success', http_status=response.status,
-                            response={'text': ''.join(response_text)}, usage=usage,
-                            ttfb_ms=first_token_ms, response_headers=dict(response.headers),
+                            response=data, usage=data.get('usage') or {}, ttfb_ms=elapsed,
+                            response_headers=dict(response.headers),
                         )
-                    yield {'type': 'done', 'usage': usage}
+                    yield {'type': 'done', 'usage': data.get('usage') or {}}
                     return
+
+                usage = {}
+                saw_delta = False
+                response_text = []
+                first_token_ms = None
+                output_filter = _HiddenReasoningFilter()
+                async for raw_line in response.content:
+                    line = raw_line.decode('utf-8', errors='replace').strip()
+                    if not line or line.startswith(':'):
+                        continue
+                    if line.startswith('data:'):
+                        line = line[5:].strip()
+                    if line == '[DONE]':
+                        break
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if event.get('error'):
+                        raise AIProviderError(str(event['error']))
+                    usage = event.get('usage') or usage
+                    choices = event.get('choices') or []
+                    if not choices:
+                        continue
+                    delta = (choices[0] or {}).get('delta') or {}
+                    content = delta.get('content', '')
+                    if isinstance(content, list):
+                        content = ''.join(
+                            str(part.get('text') or '') for part in content
+                            if isinstance(part, dict)
+                        )
+                    if content:
+                        content = output_filter.feed(str(content))
+                    if content:
+                        if first_token_ms is None:
+                            first_token_ms = round((time.perf_counter() - request_started) * 1000)
+                        saw_delta = True
+                        response_text.append(content)
+                        yield {'type': 'delta', 'text': content}
+                tail = output_filter.finish()
+                if tail:
+                    if first_token_ms is None:
+                        first_token_ms = round((time.perf_counter() - request_started) * 1000)
+                    saw_delta = True
+                    response_text.append(tail)
+                    yield {'type': 'delta', 'text': tail}
+                if not saw_delta:
+                    raise AIProviderError('stream response contained no text')
+                self._health[(provider['id'], model)] = {
+                    'ok': True, 'error': '', 'checked_at': int(time.time()),
+                }
+                if run_id:
+                    self.audit.attempt_finish(
+                        run_id, attempt_id, status='success', http_status=response.status,
+                        response={'text': ''.join(response_text)}, usage=usage,
+                        ttfb_ms=first_token_ms, response_headers=dict(response.headers),
+                    )
+                yield {'type': 'done', 'usage': usage}
+                return
 
         raise AIProviderError('stream request failed')
 
@@ -1631,9 +1645,12 @@ class AIService:
         execute_tools: bool = True,
         include_plugin_tools: bool = True,
         tool_timeout: float = 120,
+        model_timeout: float | None = None,
     ) -> dict:
         if not self._config['enabled']:
             raise AIServiceError('AI LLM 服务未启用')
+        # 交互请求共享模型等待时间，工具执行仍由单独的 tool_timeout 限制。
+        remaining = max(0.0, float(model_timeout or 0)) or None
         run_id = self.runtime.begin_run(session_id)
         error_text = ''
         final_result = None
@@ -1645,11 +1662,21 @@ class AIService:
             'enable_public_tools': bool(enable_public_tools),
             'required_tools': required_tools or [],
             'prepare_context': bool(prepare_context),
+            'model_timeout': remaining,
         })
         try:
             candidates = self._candidates(provider_id, model)
             if not candidates:
                 raise AIServiceError('没有可用的 AI 接口')
+            if not self._config['auto_switch'] or model:
+                candidates = candidates[:1]
+            elif remaining is not None:
+                now = time.monotonic()
+                self._cooldowns = {k: v for k, v in self._cooldowns.items() if v > now}
+                # 稳定排序保留管理员设置的优先级。全部冷却时先尝试最早恢复的模型。
+                candidates = sorted(
+                    candidates, key=lambda pair: self._cooldowns.get((pair[0]['id'], pair[1]), 0),
+                )[:2]
             prepared_messages = (
                 self.runtime.prepare_context(messages)
                 if prepare_context and self._config.get('context', {}).get('compress_enabled', True)
@@ -1715,7 +1742,11 @@ class AIService:
                     return await self.public_tools.call(name, arguments, provider_id=active_provider['id'], model=active_model)
                 return {'ok': False, 'error': '工具未在本次请求中启用'}
 
+            tool_started = False
+
             async def combined_handler(name: str, arguments: dict):
+                nonlocal tool_started
+                tool_started = True
                 tool_id = self.audit.tool_start(run_id, name, arguments)
                 try:
                     try:
@@ -1794,8 +1825,29 @@ class AIService:
                 else:
                     prepared_messages = evidence_messages
 
+            async def request(payload: dict) -> dict:
+                nonlocal remaining
+                if remaining is None:
+                    return await self._request(active_provider, payload, run_id)
+                if remaining <= 0:
+                    raise TimeoutError('模型等待时间已用完')
+                # 首次请求有备选时给后者留出时间。执行过工具后不再切换。
+                timeout = remaining
+                if can_switch and not tool_started:
+                    timeout = min(12.0, remaining * 0.45)
+                started = time.monotonic()
+                try:
+                    async with asyncio.timeout(timeout):
+                        return await self._request(active_provider, payload, run_id)
+                except TimeoutError as exc:
+                    raise TimeoutError(f'模型响应超时（已等待 {time.monotonic() - started:.1f} 秒）') from exc
+                finally:
+                    remaining -= time.monotonic() - started
+
             last_error = None
-            for provider, candidate_model in candidates:
+            for index, (provider, candidate_model) in enumerate(candidates):
+                can_switch = index + 1 < len(candidates)
+                key = (provider['id'], candidate_model)
                 try:
                     active_provider, active_model = provider, candidate_model
                     all_tools, public_tool_names = public_definitions(provider, candidate_model)
@@ -1804,29 +1856,37 @@ class AIService:
                         temperature, max_tokens, all_tools or None,
                         combined_handler if all_tools else None, max_tool_rounds,
                         run_id, completion_validator,
-                        execute_tools=execute_tools,
+                        execute_tools=execute_tools, request=request,
                     )
+                    self._cooldowns.pop(key, None)
                     result['run_id'] = run_id
                     final_result = result
                     return result
                 except (AIProviderError, aiohttp.ClientError, TimeoutError) as error:
                     last_error = error
-                    self.audit.fail_running_attempt(run_id, str(error))
-                    self._health[(provider['id'], candidate_model)] = {
-                        'ok': False, 'error': str(error)[:160], 'checked_at': int(time.time()),
+                    detail = str(error) or type(error).__name__
+                    self.audit.fail_running_attempt(run_id, detail)
+                    self._health[key] = {
+                        'ok': False, 'error': detail[:160], 'checked_at': int(time.time()),
                     }
-                    self.audit.event(run_id, 'failover', {
-                        'provider_id': provider['id'], 'model': candidate_model, 'error': str(error),
-                    })
-                    if not self._config['auto_switch'] or model:
+                    if remaining is not None and not model and not tool_started and (
+                        isinstance(error, (TimeoutError, aiohttp.ClientConnectionError))
+                        or detail.startswith(('HTTP 429:', 'HTTP 5'))
+                    ):
+                        self._cooldowns[key] = time.monotonic() + 60
+                    if tool_started or not can_switch or (remaining is not None and remaining <= 0):
                         raise
+                    self.audit.event(run_id, 'failover', {
+                        'provider_id': provider['id'], 'model': candidate_model, 'error': detail,
+                        'next_model': candidates[index + 1][1],
+                    })
             raise last_error or AIServiceError('所有接口均不可用')
         except asyncio.CancelledError:
             error_text = 'interrupted'
             self.audit.fail_running_attempt(run_id, error_text)
             raise
         except Exception as error:
-            error_text = str(error)
+            error_text = str(error) or type(error).__name__
             raise
         finally:
             self.audit.finish(
@@ -1847,14 +1907,11 @@ class AIService:
         max_tokens, tools, tool_handler, max_tool_rounds, run_id='',
         completion_validator: CompletionValidator | None = None,
         execute_tools: bool = True,
+        *, request: Callable[[dict], Awaitable[dict]],
     ) -> dict:
         payload_messages = copy.deepcopy(messages)
-        compatibility_prompt = _text_tool_protocol(tools)
-        effective_prompt = '\n\n'.join(
-            item for item in (system_prompt, compatibility_prompt) if item
-        )
-        if effective_prompt:
-            payload_messages.insert(0, {'role': 'system', 'content': effective_prompt})
+        if system_prompt:
+            payload_messages.insert(0, {'role': 'system', 'content': system_prompt})
         payload = {
             'model': model,
             'messages': payload_messages,
@@ -1868,7 +1925,7 @@ class AIService:
         tool_events = []
         for _round in range(max(1, rounds + 1)):
             try:
-                data = await self._request(provider, payload, run_id)
+                data = await request(payload)
             except AIServiceError as error:
                 error_text = str(error).lower()
                 if (
@@ -1877,15 +1934,20 @@ class AIService:
                 ):
                     # 部分兼容接口仅接受 auto，完成校验仍会阻止纯文本误报成功。
                     payload['tool_choice'] = 'auto'
-                    data = await self._request(provider, payload, run_id)
+                    data = await request(payload)
                 elif 'tools' in payload and _tools_parameter_unsupported(error_text):
-                    # 保留本地结构用于 XML 解析，但不再向不兼容接口发送工具字段。
+                    # 仅当接口明确拒绝原生工具时添加兼容说明，避免每轮发送两套协议。
                     payload.pop('tools', None)
                     payload.pop('tool_choice', None)
-                    data = await self._request(provider, payload, run_id)
+                    protocol = _text_tool_protocol(tools)
+                    if system_prompt:
+                        payload_messages[0]['content'] += '\n\n' + protocol
+                    else:
+                        payload_messages.insert(0, {'role': 'system', 'content': protocol})
+                    data = await request(payload)
                 elif 'max_tokens' in error_text and 'max_completion_tokens' not in payload:
                     payload['max_completion_tokens'] = payload.pop('max_tokens')
-                    data = await self._request(provider, payload, run_id)
+                    data = await request(payload)
                 else:
                     raise
             try:

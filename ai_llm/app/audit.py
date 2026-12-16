@@ -66,6 +66,7 @@ class InvocationAudit:
     def __init__(self, data_dir: str, *, include_content: bool = False):
         self._path = os.path.join(data_dir, 'invocation_logs.json')
         self._records: deque[dict] = deque(maxlen=_MAX_RECORDS)
+        self._encoded: dict[int, bytes] = {}
         self._include_content = bool(include_content)
         self._load()
 
@@ -88,12 +89,27 @@ class InvocationAudit:
         except (OSError, json.JSONDecodeError):
             pass
 
-    def _save(self):
+    def _save(self, changed: dict | None = None):
+        # 每次事件只序列化当前调用。按队列重建索引，淘汰或清空的记录同步释放。
+        if changed is not None:
+            self._encoded.pop(id(changed), None)
+        encoded = {}
+        for item in self._records:
+            key = id(item)
+            encoded[key] = self._encoded.get(key) or json.dumps(
+                item, ensure_ascii=False, separators=(',', ':'),
+            ).encode('utf-8')
+        self._encoded = encoded
         try:
             os.makedirs(os.path.dirname(self._path), exist_ok=True)
             temporary = self._path + '.tmp'
-            with open(temporary, 'w', encoding='utf-8') as file:
-                json.dump(list(self._records), file, ensure_ascii=False, separators=(',', ':'))
+            with open(temporary, 'wb') as file:
+                file.write(b'[')
+                for index, blob in enumerate(encoded.values()):
+                    if index:
+                        file.write(b',')
+                    file.write(blob)
+                file.write(b']')
             os.replace(temporary, self._path)
         except OSError:
             pass
@@ -120,9 +136,10 @@ class InvocationAudit:
             return
         record['events'].append({'time': time.time(), 'type': event_type, 'data': self._safe(data or {})})
         record['events'] = record['events'][-200:]
-        self._save()
+        self._save(record)
 
-    def attempt_start(self, run_id: str, provider: dict, model: str, payload: dict) -> str:
+    def attempt_start(self, run_id: str, provider: dict, model: str, payload: dict,
+                      *, request_bytes: int | None = None) -> str:
         record = self._find(run_id)
         attempt_id = f"{run_id}:{len(record.get('attempts', [])) + 1 if record else 1}"
         if record is not None:
@@ -136,11 +153,13 @@ class InvocationAudit:
                 }),
                 'response_headers': {},
                 'started_at': time.time(), 'duration_ms': None, 'ttfb_ms': None,
-                'http_status': None, 'request_bytes': len(json.dumps(payload, ensure_ascii=False, default=str).encode('utf-8')),
+                'http_status': None, 'request_bytes': request_bytes if request_bytes is not None else len(
+                    json.dumps(payload, ensure_ascii=False, default=str).encode('utf-8')
+                ),
                 'response_bytes': None, 'request': self._safe(payload), 'response': None,
                 'usage': {}, 'status': 'running', 'error': '',
             })
-            self._save()
+            self._save(record)
         return attempt_id
 
     def attempt_finish(self, run_id: str, attempt_id: str, *, status: str, http_status: int | None,
@@ -173,7 +192,7 @@ class InvocationAudit:
         attempt['error'] = _redact_text(str(error or ''))[:2000]
         if record.get('ttfb_ms') is None and ttfb_ms is not None:
             record['ttfb_ms'] = ttfb_ms
-        self._save()
+        self._save(record)
 
     def fail_running_attempt(self, run_id: str, error: str):
         record = self._find(run_id)
@@ -195,7 +214,7 @@ class InvocationAudit:
                 'started_at': time.time(), 'duration_ms': None, 'status': 'running',
                 'result': None, 'error': '',
             })
-            self._save()
+            self._save(record)
         return tool_id
 
     def tool_finish(self, run_id: str, tool_id: str, *, result=None, error: str = ''):
@@ -209,7 +228,7 @@ class InvocationAudit:
         tool['status'] = 'error' if error else 'success'
         tool['result'] = self._safe(result)
         tool['error'] = _redact_text(str(error or ''))[:2000]
-        self._save()
+        self._save(record)
 
     def finish(self, run_id: str, *, response=None, usage: dict | None = None, error: str = ''):
         record = self._find(run_id)
@@ -225,7 +244,7 @@ class InvocationAudit:
         generation_ms = record['duration_ms'] - int(record.get('ttfb_ms') or 0)
         if completion_tokens and generation_ms > 0:
             record['tokens_per_second'] = round(completion_tokens / (generation_ms / 1000), 2)
-        self._save()
+        self._save(record)
 
     def page(
         self, *, page: int = 1, page_size: int = 20,
