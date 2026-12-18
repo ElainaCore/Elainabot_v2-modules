@@ -19,7 +19,9 @@ def _read_json(path: str) -> dict:
 
 
 def _model_data(raw: dict, fallback: str) -> tuple[list[str], list[str]]:
-    entries = raw.get('models') if isinstance(raw.get('models'), list) else []
+    entries = raw.get('models')
+    if not isinstance(entries, list):
+        entries = []
     valid = [item for item in entries if isinstance(item, dict) and str(item.get('name') or '').strip()]
 
     def priority(item: dict) -> int:
@@ -56,7 +58,9 @@ def load_ai_dev_config(
     )
     runtime = _read_json(os.path.join(plugin_dir, 'data', 'runtime_config.json')) if plugin_dir else {}
     presets_data = _read_json(os.path.join(plugin_dir, 'data', 'ai_presets.json')) if plugin_dir else {}
-    presets = presets_data.get('presets') if isinstance(presets_data.get('presets'), list) else []
+    presets = presets_data.get('presets')
+    if not isinstance(presets, list):
+        presets = []
     env = environ if environ is not None else os.environ
 
     def setting(key: str, default=''):
@@ -109,8 +113,5 @@ def load_ai_dev_config(
             providers[0]['priority'] = 899
             providers[-1]['priority'] = 1000
 
-    result = copy.deepcopy(DEFAULT_CONFIG)
-    result['providers'] = providers
     active = next((item for item in providers if item['priority'] == 1000), providers[0])
-    result['active_provider'] = active['id']
-    return normalize_config(result)
+    return normalize_config({'providers': providers, 'active_provider': active['id']})

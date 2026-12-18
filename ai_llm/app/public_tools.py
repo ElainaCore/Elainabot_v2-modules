@@ -15,6 +15,7 @@ import tempfile
 import threading
 
 import aiohttp
+import jsonschema
 from jsonschema import Draft202012Validator, SchemaError
 
 from .runtime import _PublicResolver, _public_url
@@ -22,9 +23,16 @@ from .runtime import _PublicResolver, _public_url
 _ID = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]{0,47}$')
 _LIMIT = 512 * 1024
 _RUNNER = Path(__file__).with_name('tool_worker.py')
+_SCHEMA_PACKAGES = Path(jsonschema.__file__).resolve().parent.parent
+
+if sys.platform == 'win32':
+    _WORKER_FLAGS = subprocess.CREATE_NO_WINDOW
+else:
+    _WORKER_FLAGS = 0
+
 _RESERVED = {'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1, 10)), *(f'lpt{i}' for i in range(1, 10))}
 
-BUILTINS = [
+BUILTINS: list[dict[str, object]] = [
     {'id': 'current_time', 'name': '当前时间', 'description': '查询机器人服务器的当前日期、时间和时区。',
      'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False},
      'code': 'def run(arguments, config):\n    from datetime import datetime\n    return {"time": datetime.now().astimezone().isoformat()}\n'},
@@ -44,7 +52,7 @@ def validate_identifier(value: str) -> str:
 def validate(value: dict) -> dict:
     if not isinstance(value, dict):
         raise ValueError('工具定义必须是 JSON 对象')
-    identifier = validate_identifier(value.get('id'))
+    identifier = validate_identifier(value.get('id') or '')
     code = value.get('code')
     if not isinstance(code, str) or not code.strip() or len(code.encode()) > 100000:
         raise ValueError('工具代码不能为空且不能超过 100KB')
@@ -117,8 +125,8 @@ class PublicToolStore:
         self._lock = threading.RLock()
         self._items = {}
         self._errors = []
-        self._processes = set()
-        self._calls = set()
+        self._processes: set[asyncio.subprocess.Process] = set()
+        self._calls: set[asyncio.Task] = set()
         self._slots = asyncio.Semaphore(4)
         self._closed = False
         for path in self.directory.glob('*.json'):
@@ -252,14 +260,16 @@ class PublicToolStore:
             if self._closed:
                 return {'ok': False, 'error': '工具服务已关闭'}
             environment = {key: os.environ[key] for key in ('SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'PATH', 'LANG') if key in os.environ}
-            options = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+            task = asyncio.current_task()
+            if task is None:
+                raise RuntimeError('公用工具需要在异步任务中运行')
             process = await asyncio.create_subprocess_exec(
-                sys.executable, '-I', '-B', '-u', str(_RUNNER), cwd=str(self.directory), env=environment,
+                sys.executable, '-I', '-B', '-u', str(_RUNNER), str(_SCHEMA_PACKAGES),
+                cwd=str(self.directory), env=environment,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                **options,
+                creationflags=_WORKER_FLAGS,
             )
             self._processes.add(process)
-            task = asyncio.current_task()
             self._calls.add(task)
             if self._closed:
                 if process.returncode is None:
@@ -269,7 +279,7 @@ class PublicToolStore:
                 self._processes.discard(process)
                 self._calls.discard(task)
                 return {'ok': False, 'error': '工具服务已关闭'}
-            async def read(stream):
+            async def read(stream: asyncio.StreamReader) -> bytes:
                 chunks, size = [], 0
                 while chunk := await stream.read(16384):
                     size += len(chunk)
@@ -277,13 +287,16 @@ class PublicToolStore:
                         raise ValueError('工具输出超过 512KB')
                     chunks.append(chunk)
                 return b''.join(chunks)
-            async def communicate():
+            async def communicate() -> dict:
+                stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
+                if stdin is None or stdout is None or stderr is None:
+                    raise RuntimeError('工具进程未建立标准输入输出管道')
                 readers = []
-                process.stdin.write(payload)
+                stdin.write(payload)
                 try:
-                    await process.stdin.drain()
-                    process.stdin.close()
-                    readers = [asyncio.create_task(read(process.stdout)), asyncio.create_task(read(process.stderr))]
+                    await stdin.drain()
+                    stdin.close()
+                    readers = [asyncio.create_task(read(stdout)), asyncio.create_task(read(stderr))]
                     output, errors = await asyncio.gather(*readers)
                     await process.wait()
                     if process.returncode:

@@ -106,11 +106,12 @@ class RedisPool:
 
     # ==================== 内部 ====================
 
-    async def _safe(self, op, coro, default=None, key=None):
-        if not self.is_available():
+    async def _safe(self, op, operation, default=None, key=None):
+        client = self.get_client()
+        if client is None:
             return default
         try:
-            return await coro
+            return await operation(client)
         except Exception as e:
             self._log.warning(f'{op} 失败 [{key}]: {e}' if key else f'{op} 失败: {e}')
             return default
@@ -118,16 +119,14 @@ class RedisPool:
     # ==================== 基础操作 ====================
 
     async def get(self, key, default=None):
-        if not self.is_available():
-            return default
-        v = await self._safe('GET', self._client.get(key), default=default, key=key)
+        v = await self._safe('GET', lambda client: client.get(key), default=default, key=key)
         return v if v is not None else default
 
     async def set(self, key, value, ex=None, px=None, nx=False, xx=False):
         return bool(
             await self._safe(
                 'SET',
-                self._client.set(key, value, ex=ex, px=px, nx=nx, xx=xx),
+                lambda client: client.set(key, value, ex=ex, px=px, nx=nx, xx=xx),
                 default=False,
                 key=key,
             )
@@ -136,51 +135,50 @@ class RedisPool:
     async def delete(self, *keys):
         if not keys:
             return 0
-        return await self._safe('DELETE', self._client.delete(*keys), default=0)
+        return await self._safe('DELETE', lambda client: client.delete(*keys), default=0)
 
     async def exists(self, *keys):
         if not keys:
             return 0
-        return await self._safe('EXISTS', self._client.exists(*keys), default=0)
+        return await self._safe('EXISTS', lambda client: client.exists(*keys), default=0)
 
     async def expire(self, key, seconds):
-        return bool(await self._safe('EXPIRE', self._client.expire(key, seconds), default=False, key=key))
+        return bool(await self._safe('EXPIRE', lambda client: client.expire(key, seconds), default=False, key=key))
 
     async def expireat(self, key, when):
         """设置过期时间点 (Unix 时间戳)"""
-        return bool(await self._safe('EXPIREAT', self._client.expireat(key, when), default=False, key=key))
+        return bool(await self._safe('EXPIREAT', lambda client: client.expireat(key, when), default=False, key=key))
 
     async def ttl(self, key):
-        return await self._safe('TTL', self._client.ttl(key), default=-2, key=key)
+        return await self._safe('TTL', lambda client: client.ttl(key), default=-2, key=key)
 
     async def incr(self, key, amount=1):
-        return await self._safe('INCR', self._client.incrby(key, amount), default=None, key=key)
+        return await self._safe('INCR', lambda client: client.incrby(key, amount), default=None, key=key)
 
     async def decr(self, key, amount=1):
-        return await self._safe('DECR', self._client.decrby(key, amount), default=None, key=key)
+        return await self._safe('DECR', lambda client: client.decrby(key, amount), default=None, key=key)
 
     async def keys(self, pattern='*'):
-        return await self._safe('KEYS', self._client.keys(pattern), default=[])
+        return await self._safe('KEYS', lambda client: client.keys(pattern), default=[])
 
     async def scan_iter(self, match=None, count=None):
         """扫描键 — 返回异步迭代器"""
-        if not self.is_available():
+        client = self.get_client()
+        if client is None:
             return
-        async for key in self._client.scan_iter(match=match, count=count):
+        async for key in client.scan_iter(match=match, count=count):
             yield key
 
     # ==================== Hash ====================
 
     async def hget(self, name, key, default=None):
-        if not self.is_available():
-            return default
-        v = await self._safe('HGET', self._client.hget(name, key), default=default, key=f'{name}.{key}')
+        v = await self._safe('HGET', lambda client: client.hget(name, key), default=default, key=f'{name}.{key}')
         return v if v is not None else default
 
     async def hset(self, name, key=None, value=None, mapping=None):
         return await self._safe(
             'HSET',
-            self._client.hset(name, key=key, value=value, mapping=mapping),
+            lambda client: client.hset(name, key=key, value=value, mapping=mapping),
             default=0,
             key=name,
         )
@@ -188,16 +186,16 @@ class RedisPool:
     async def hdel(self, name, *keys):
         if not keys:
             return 0
-        return await self._safe('HDEL', self._client.hdel(name, *keys), default=0, key=name)
+        return await self._safe('HDEL', lambda client: client.hdel(name, *keys), default=0, key=name)
 
     async def hgetall(self, name):
-        return await self._safe('HGETALL', self._client.hgetall(name), default={}, key=name)
+        return await self._safe('HGETALL', lambda client: client.hgetall(name), default={}, key=name)
 
     async def hexists(self, name, key):
         return bool(
             await self._safe(
                 'HEXISTS',
-                self._client.hexists(name, key),
+                lambda client: client.hexists(name, key),
                 default=False,
                 key=f'{name}.{key}',
             )
@@ -206,83 +204,83 @@ class RedisPool:
     async def hincrby(self, name, key, amount=1):
         return await self._safe(
             'HINCRBY',
-            self._client.hincrby(name, key, amount),
+            lambda client: client.hincrby(name, key, amount),
             default=None,
             key=f'{name}.{key}',
         )
 
     async def hkeys(self, name):
-        return await self._safe('HKEYS', self._client.hkeys(name), default=[], key=name)
+        return await self._safe('HKEYS', lambda client: client.hkeys(name), default=[], key=name)
 
     async def hlen(self, name):
-        return await self._safe('HLEN', self._client.hlen(name), default=0, key=name)
+        return await self._safe('HLEN', lambda client: client.hlen(name), default=0, key=name)
 
     # ==================== List ====================
 
     async def lpush(self, name, *values):
         if not values:
             return 0
-        return await self._safe('LPUSH', self._client.lpush(name, *values), default=0, key=name)
+        return await self._safe('LPUSH', lambda client: client.lpush(name, *values), default=0, key=name)
 
     async def rpush(self, name, *values):
         if not values:
             return 0
-        return await self._safe('RPUSH', self._client.rpush(name, *values), default=0, key=name)
+        return await self._safe('RPUSH', lambda client: client.rpush(name, *values), default=0, key=name)
 
     async def lpop(self, name, count=None):
-        return await self._safe('LPOP', self._client.lpop(name, count), default=None, key=name)
+        return await self._safe('LPOP', lambda client: client.lpop(name, count), default=None, key=name)
 
     async def rpop(self, name, count=None):
-        return await self._safe('RPOP', self._client.rpop(name, count), default=None, key=name)
+        return await self._safe('RPOP', lambda client: client.rpop(name, count), default=None, key=name)
 
     async def lrange(self, name, start, end):
-        return await self._safe('LRANGE', self._client.lrange(name, start, end), default=[], key=name)
+        return await self._safe('LRANGE', lambda client: client.lrange(name, start, end), default=[], key=name)
 
     async def llen(self, name):
-        return await self._safe('LLEN', self._client.llen(name), default=0, key=name)
+        return await self._safe('LLEN', lambda client: client.llen(name), default=0, key=name)
 
     # ==================== Set ====================
 
     async def sadd(self, name, *values):
         if not values:
             return 0
-        return await self._safe('SADD', self._client.sadd(name, *values), default=0, key=name)
+        return await self._safe('SADD', lambda client: client.sadd(name, *values), default=0, key=name)
 
     async def srem(self, name, *values):
         if not values:
             return 0
-        return await self._safe('SREM', self._client.srem(name, *values), default=0, key=name)
+        return await self._safe('SREM', lambda client: client.srem(name, *values), default=0, key=name)
 
     async def smembers(self, name):
-        return await self._safe('SMEMBERS', self._client.smembers(name), default=set(), key=name)
+        return await self._safe('SMEMBERS', lambda client: client.smembers(name), default=set(), key=name)
 
     async def sismember(self, name, value):
         return bool(
             await self._safe(
                 'SISMEMBER',
-                self._client.sismember(name, value),
+                lambda client: client.sismember(name, value),
                 default=False,
                 key=name,
             )
         )
 
     async def scard(self, name):
-        return await self._safe('SCARD', self._client.scard(name), default=0, key=name)
+        return await self._safe('SCARD', lambda client: client.scard(name), default=0, key=name)
 
     # ==================== Sorted Set ====================
 
     async def zadd(self, name, mapping, nx=False, xx=False):
-        return await self._safe('ZADD', self._client.zadd(name, mapping, nx=nx, xx=xx), default=0, key=name)
+        return await self._safe('ZADD', lambda client: client.zadd(name, mapping, nx=nx, xx=xx), default=0, key=name)
 
     async def zrem(self, name, *values):
         if not values:
             return 0
-        return await self._safe('ZREM', self._client.zrem(name, *values), default=0, key=name)
+        return await self._safe('ZREM', lambda client: client.zrem(name, *values), default=0, key=name)
 
     async def zrange(self, name, start, end, withscores=False):
         return await self._safe(
             'ZRANGE',
-            self._client.zrange(name, start, end, withscores=withscores),
+            lambda client: client.zrange(name, start, end, withscores=withscores),
             default=[],
             key=name,
         )
@@ -290,54 +288,58 @@ class RedisPool:
     async def zrevrange(self, name, start, end, withscores=False):
         return await self._safe(
             'ZREVRANGE',
-            self._client.zrevrange(name, start, end, withscores=withscores),
+            lambda client: client.zrevrange(name, start, end, withscores=withscores),
             default=[],
             key=name,
         )
 
     async def zscore(self, name, value):
-        return await self._safe('ZSCORE', self._client.zscore(name, value), default=None, key=name)
+        return await self._safe('ZSCORE', lambda client: client.zscore(name, value), default=None, key=name)
 
     async def zincrby(self, name, amount, value):
-        return await self._safe('ZINCRBY', self._client.zincrby(name, amount, value), default=None, key=name)
+        return await self._safe('ZINCRBY', lambda client: client.zincrby(name, amount, value), default=None, key=name)
 
     async def zcard(self, name):
-        return await self._safe('ZCARD', self._client.zcard(name), default=0, key=name)
+        return await self._safe('ZCARD', lambda client: client.zcard(name), default=0, key=name)
 
     # ==================== Lua 脚本 ====================
 
     async def eval(self, script, numkeys, *keys_and_args):
         """执行 Lua 脚本 (异常向调用方抛出, 便于降级处理)"""
-        if not self.is_available():
+        client = self.get_client()
+        if client is None:
             return None
-        return await self._client.eval(script, numkeys, *keys_and_args)
+        return await client.eval(script, numkeys, *keys_and_args)
 
     async def evalsha(self, sha, numkeys, *keys_and_args):
         """按 SHA1 执行已缓存的 Lua 脚本"""
-        if not self.is_available():
+        client = self.get_client()
+        if client is None:
             return None
-        return await self._client.evalsha(sha, numkeys, *keys_and_args)
+        return await client.evalsha(sha, numkeys, *keys_and_args)
 
     async def script_load(self, script):
         """缓存 Lua 脚本, 返回 SHA1"""
-        if not self.is_available():
+        client = self.get_client()
+        if client is None:
             return None
-        return await self._client.script_load(script)
+        return await client.script_load(script)
 
     # ==================== Pipeline / 管理 ====================
 
     def pipeline(self, transaction=True):
         """获取管道对象 (async with pool.pipeline() as pipe)"""
-        if not self.is_available():
+        client = self.get_client()
+        if client is None:
             return None
-        return self._client.pipeline(transaction=transaction)
+        return client.pipeline(transaction=transaction)
 
     async def flushdb(self, asynchronous=False):
         """清空当前数据库"""
         return bool(
             await self._safe(
                 'FLUSHDB',
-                self._client.flushdb(asynchronous=asynchronous),
+                lambda client: client.flushdb(asynchronous=asynchronous),
                 default=False,
             )
         )
@@ -345,23 +347,23 @@ class RedisPool:
     async def info(self, section=None):
         """获取服务器信息"""
         if section:
-            return await self._safe('INFO', self._client.info(section), default={})
-        return await self._safe('INFO', self._client.info(), default={})
+            return await self._safe('INFO', lambda client: client.info(section), default={})
+        return await self._safe('INFO', lambda client: client.info(), default={})
 
     async def dbsize(self):
         """获取键数量"""
-        return await self._safe('DBSIZE', self._client.dbsize(), default=0)
+        return await self._safe('DBSIZE', lambda client: client.dbsize(), default=0)
 
     async def ping(self):
         """连通性测试"""
-        return bool(await self._safe('PING', self._client.ping(), default=False))
+        return bool(await self._safe('PING', lambda client: client.ping(), default=False))
 
 
 # ==================== 跨模块重载存活的连接池持有器 ====================
 # reload 仅 pop `modules.datastore` 主模块, 本子模块留在 sys.modules 中,
 # 因此这里的全局持有器可跨 datastore 重载存活, 实现客户端平滑热更 (无重连空窗)。
 
-_holder = {'sig': None, 'pool': None, 'pending_close': None}
+_holder: dict = {'sig': None, 'pool': None, 'pending_close': None}
 
 _SIG_KEYS = (
     'host', 'port', 'password', 'db', 'max_connections', 'pool_timeout',

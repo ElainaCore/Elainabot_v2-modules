@@ -297,7 +297,7 @@ async def _send_qq_image(
     event_id=None,
     quote_message_id=None,
 ):
-    from web.tools._message.media import _send_text_with_image
+    from web.tools._message.media import _send_media_bytes
 
     try:
         data = base64.b64decode(image, validate=True)
@@ -314,8 +314,8 @@ async def _send_qq_image(
         bot, target_type, target_id, message_id, event_id, quote_message_id
     )
     target = _message_target(target_type, target_id)
-    ok, result, payload = await _send_text_with_image(
-        bot.sender, text, data, **target, **options
+    ok, result, payload = await _send_media_bytes(
+        bot.sender, data, content=text, **target, **options
     )
     return _finish_rich_message(
         bot, target, ok, result, payload, f"[图片] {text}".rstrip()
@@ -1097,7 +1097,7 @@ async def _set_framework_setting(key, value):
         raise OperationError("标题须为不含标记或变量引用的单行文本，最多 80 个字符")
     if key in _SETTING_LIMITS:
         low, high = _SETTING_LIMITS[key]
-        if not low <= value <= high:
+        if not isinstance(value, (int, float)) or not low <= value <= high:
             raise OperationError(f"配置值必须在 {low}–{high} 之间")
     await asyncio.to_thread(cfg.set_value, "settings", key, value)
     return {
@@ -1449,7 +1449,7 @@ _RESTRICTED_PREFIXES = (
 def framework_interfaces():
     from web.api import get_routes
 
-    by_route = {}
+    by_route: dict[str, list[str]] = {}
     for name, tool in _TOOLS.items():
         for interface in tool.interfaces:
             by_route.setdefault(interface, []).append(name)

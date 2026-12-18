@@ -69,6 +69,9 @@ class OneBotHTTPWebhook:
             task.add_done_callback(self._tasks.discard)
 
     async def _post(self, entry: dict, event: dict, appid: str = ''):
+        session = self._session
+        if session is None or session.closed:
+            return
         name = entry['name']
         url = entry['url']
         body = json.dumps(event, ensure_ascii=False).encode('utf-8')
@@ -89,7 +92,7 @@ class OneBotHTTPWebhook:
         try:
             if self._debug and event.get('post_type') != 'meta_event':
                 self._log.info(f'[HTTP上报→] {url} {body.decode("utf-8")[:500]}')
-            async with self._session.post(url, data=body, headers=headers, timeout=timeout) as resp:
+            async with session.post(url, data=body, headers=headers, timeout=timeout) as resp:
                 self._status[name] = {'ok': resp.status < 400, 'error': '' if resp.status < 400 else f'HTTP {resp.status}'}
                 if resp.status >= 400:
                     self._log.warning(f'HTTP 上报失败 [{url}]: HTTP {resp.status}')

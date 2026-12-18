@@ -228,6 +228,9 @@ async def prepare(cfg, app, attachment):
         if cfg['auth'] == 'bot':
             raise ValueError('请选择正在运行的机器人，或切换为手动请求头')
     manager = bot.token_manager if bot is not None else None
+    if cfg['auth'] == 'bot' and manager is None:
+        raise ValueError('机器人鉴权服务不可用')
+    auth_manager = manager if cfg['auth'] == 'bot' else None
     origin = cfg['origin']
     base = ORIGINS.get(origin, manager.api_base if manager else ORIGINS['production'])
     if base not in ORIGINS.values():
@@ -245,16 +248,16 @@ async def prepare(cfg, app, attachment):
         body = _multipart(cfg['body'], attachment, cfg['file_field'])
     if token_call:
         values = _json_body(cfg['body'])
-        if cfg['auth'] == 'bot':
-            if values.get('appId') not in (None, '', manager.appid):
+        if auth_manager is not None:
+            if values.get('appId') not in (None, '', auth_manager.appid):
                 raise ValueError('使用机器人鉴权时，appId 必须与所选机器人一致')
-            values.update(appId=manager.appid, clientSecret=values.get('clientSecret') or manager.secret)
+            values.update(appId=auth_manager.appid, clientSecret=values.get('clientSecret') or auth_manager.secret)
             body = json.dumps(values, allow_nan=False).encode()
         base = 'https://bots.qq.com' if base == ORIGINS['legacy'] else ORIGINS['production']
         headers.popall('Authorization', None)
-    elif cfg['auth'] == 'bot':
+    elif auth_manager is not None:
         try:
-            token = await manager.get_token()
+            token = await auth_manager.get_token()
         except Exception as exc:
             raise ConnectionError('获取机器人访问凭证失败') from exc
         headers['Authorization'] = f'QQBot {token}'

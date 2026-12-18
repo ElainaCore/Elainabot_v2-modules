@@ -19,7 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
 from core.base.logger import EXTENSION, get_logger
-from modules.renderer.base import IdleEngine
+from ..base import IdleEngine
 from modules.renderer.pil.worker import execute
 
 log = get_logger(EXTENSION, 'PIL渲染池')
@@ -73,7 +73,7 @@ class PILRenderPool(IdleEngine):
 
     def __init__(self, cfg):
         super().__init__(cfg, cfg.get('max_concurrent', 4))
-        self._pool = None
+        self._pool: ProcessPoolExecutor | None = None
         self._start_method, self._mp_context = _clean_process_context()
         # 用同一把锁保护任务进入和进程池回收，避免回收竞态。
         self._lifecycle_lock = asyncio.Lock()
@@ -142,9 +142,9 @@ class PILRenderPool(IdleEngine):
     def start_method(self):
         return self._start_method
 
-    async def _discard(self, pool, force=False):
+    async def _discard(self, pool: ProcessPoolExecutor | None, force=False):
         async with self._lock:
-            if pool is not self._pool:
+            if pool is None or pool is not self._pool:
                 return
             self._pool = None
         processes = list((getattr(pool, '_processes', None) or {}).values())

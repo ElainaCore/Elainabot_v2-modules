@@ -17,9 +17,11 @@ from __future__ import annotations
 from typing import Any
 
 from core.message._http import MessageType
-from core.message.keyboard import build_ark
+from core.message.keyboard import convert_simple_ark_data
 from core.message.sender import MessageSender
 from modules.onebot_adapter.payload.payload_converter import PayloadConverter
+
+from .segment_parser import ParsedMessage
 
 
 class MessageSenderService:
@@ -43,6 +45,8 @@ class MessageSenderService:
             (ok, data, send_payload)
         """
         target = group_id or user_id
+        if not target:
+            return False, {'message': '缺少群或用户 ID', 'code': -1}, {}
         prefix = 'groups' if group_id else 'users'
 
         # 1. 媒体文件 (语音/视频/文件) — 需要先上传再发送
@@ -119,11 +123,13 @@ class MessageSenderService:
 
         if parsed.message_reference:
             kwargs['message_reference'] = parsed.message_reference
+        if isinstance(kv_data, (tuple, list)) and template_id in (23, 24, 37):
+            kv_data = convert_simple_ark_data(template_id, kv_data)
         kwargs.update(
             {
                 'content': content,
                 'msg_type': MessageType.MSG_TYPE_ARK,
-                'ark': build_ark(template_id, kv_data),
+                'ark': {'template_id': template_id, 'kv': kv_data},
             }
         )
         func = sender.send_to_group if group_id else sender.send_to_user

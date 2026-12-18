@@ -104,7 +104,7 @@ def _jobs() -> dict:
     jobs = getattr(app, "_ai_dev_jobs", None)
     if jobs is None:
         jobs = {}
-        app._ai_dev_jobs = jobs
+        setattr(app, "_ai_dev_jobs", jobs)
     now = time.time()
     for sid, job in list(jobs.items()):
         if (

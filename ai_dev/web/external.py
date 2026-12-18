@@ -104,6 +104,8 @@ def _available() -> bool:
 
 
 def _normalized_ip(host: str | None) -> IPv4Address | IPv6Address | None:
+    if host is None:
+        return None
     try:
         address = ip_address(host)
     except ValueError:

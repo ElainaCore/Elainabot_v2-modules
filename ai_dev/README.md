@@ -111,12 +111,6 @@ curl --fail-with-body -X POST "$BASE/call" \
 {"name":"recall_qq_message","arguments":{"appid":"12345","chat_type":"group","chat_id":"GROUP_OPENID","message_id":"发送返回或历史记录中的 QQ 消息 ID"}}
 ```
 
-## 验证
-
-`python -m unittest discover -s modules/ai_dev/tests -v`
-
-外部接入回归检查需要框架代码位于 Python 导入路径中（从框架根目录运行或将框架根目录加入 `PYTHONPATH`），无需启动机器人或配置模型密钥。实际模型对话与热重载需要在安装后的框架中验证。
-
 ## 流程稳定性
 
 - Python 文件新建和编辑都会先做 AST 语法检查；不合法内容不会落盘，返回行号与错误原因供模型修正。

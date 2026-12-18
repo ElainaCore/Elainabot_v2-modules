@@ -11,9 +11,11 @@ import re
 import time
 import uuid
 import zipfile
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from html import unescape
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import quote
 from xml.etree import ElementTree
 
@@ -146,17 +148,19 @@ def _xml_scalar(value: str):
     return text
 
 
-def _xml_element_value(element: ElementTree.Element):
+def _xml_element_value(element: ElementTree.Element) -> object:
     children = list(element)
     if not children:
         return _xml_scalar(element.text or '')
-    result = {}
+    result: dict[str, object] = {}
     for child in children:
         value = _xml_element_value(child)
         if child.tag in result:
-            if not isinstance(result[child.tag], list):
-                result[child.tag] = [result[child.tag]]
-            result[child.tag].append(value)
+            previous = result[child.tag]
+            if isinstance(previous, list):
+                previous.append(value)
+            else:
+                result[child.tag] = [previous, value]
         else:
             result[child.tag] = value
     return result
@@ -499,8 +503,8 @@ def _openai_to_gemini(payload: dict) -> dict:
             if text:
                 system_parts.append({'text': text})
             continue
+        parts: list[dict[str, object]] = []
         if role == 'assistant':
-            parts = []
             text = _message_text(message.get('content'))
             if text:
                 parts.append({'text': text})
@@ -529,7 +533,6 @@ def _openai_to_gemini(payload: dict) -> dict:
                 response = {'result': response}
             contents.append({'role': 'user', 'parts': [{'functionResponse': {'name': name, 'response': response}}]})
             continue
-        parts = []
         value = message.get('content')
         if isinstance(value, list):
             for part in value:
@@ -545,14 +548,14 @@ def _openai_to_gemini(payload: dict) -> dict:
             parts.append({'text': str(value)})
         if parts:
             contents.append({'role': 'user', 'parts': parts})
-    result = {
-        'contents': contents or [{'role': 'user', 'parts': [{'text': ''}]}],
-        'generationConfig': {
-            'temperature': payload.get('temperature'),
-            'maxOutputTokens': payload.get('max_tokens', payload.get('max_completion_tokens')),
-        },
+    generation = {
+        'temperature': payload.get('temperature'),
+        'maxOutputTokens': payload.get('max_tokens', payload.get('max_completion_tokens')),
     }
-    result['generationConfig'] = {key: value for key, value in result['generationConfig'].items() if value is not None}
+    result: dict[str, object] = {
+        'contents': contents or [{'role': 'user', 'parts': [{'text': ''}]}],
+        'generationConfig': {key: value for key, value in generation.items() if value is not None},
+    }
     if system_parts:
         result['systemInstruction'] = {'parts': system_parts}
     declarations = []
@@ -591,7 +594,7 @@ def _gemini_to_openai(payload: dict) -> dict:
                 },
             })
     usage = payload.get('usageMetadata') or {}
-    message = {'role': 'assistant', 'content': ''.join(text_parts)}
+    message: dict[str, object] = {'role': 'assistant', 'content': ''.join(text_parts)}
     if tool_calls:
         message['tool_calls'] = tool_calls
     return {
@@ -604,7 +607,24 @@ def _gemini_to_openai(payload: dict) -> dict:
     }
 
 
-DEFAULT_CONFIG = {
+class _ConfigDefaults(TypedDict):
+    enabled: bool
+    active_provider: str
+    auto_switch: bool
+    auto_fetch_models: bool
+    request_timeout: int
+    temperature: float
+    max_tokens: int
+    max_tool_rounds: int
+    runtime_prompt: str
+    audit_include_content: bool
+    context: dict[str, float]
+    skills: dict[str, bool | list[str]]
+    mcp: dict[str, bool | list[dict]]
+    providers: list[dict]
+
+
+DEFAULT_CONFIG: _ConfigDefaults = {
     'enabled': True,
     'active_provider': 'ytea',
     'auto_switch': True,
@@ -644,11 +664,8 @@ DEFAULT_CONFIG = {
 
 
 def normalize_config(value: dict | None) -> dict:
-    result = copy.deepcopy(DEFAULT_CONFIG)
-    if isinstance(value, dict):
-        for key in result:
-            if key in value:
-                result[key] = copy.deepcopy(value[key])
+    incoming = value if isinstance(value, dict) else {}
+    result = {key: copy.deepcopy(incoming.get(key, default)) for key, default in DEFAULT_CONFIG.items()}
     providers = result.get('providers')
     if not isinstance(providers, list) or not providers:
         providers = copy.deepcopy(DEFAULT_CONFIG['providers'])
@@ -733,14 +750,18 @@ def normalize_config(value: dict | None) -> dict:
     result['max_tool_rounds'] = min(20, max(1, int(result.get('max_tool_rounds', 6))))
     result['runtime_prompt'] = str(result.get('runtime_prompt') or '')[:30000]
     result['audit_include_content'] = bool(result.get('audit_include_content', False))
-    context = result.get('context') if isinstance(result.get('context'), dict) else {}
+    context = result.get('context')
+    if not isinstance(context, dict):
+        context = {}
     result['context'] = {
         'max_tokens': min(2_000_000, max(0, int(context.get('max_tokens', 65536)))),
         'max_turns': min(1000, max(0, int(context.get('max_turns', 30)))),
         'compress_enabled': bool(context.get('compress_enabled', True)),
         'keep_recent_ratio': min(0.8, max(0.1, float(context.get('keep_recent_ratio', 0.25)))),
     }
-    skills = result.get('skills') if isinstance(result.get('skills'), dict) else {}
+    skills = result.get('skills')
+    if not isinstance(skills, dict):
+        skills = {}
     enabled_ids = skills.get('enabled_ids', [])
     result['skills'] = {
         'enabled': bool(skills.get('enabled', True)),
@@ -748,7 +769,9 @@ def normalize_config(value: dict | None) -> dict:
             str(item).strip() for item in enabled_ids if str(item).strip()
         ))[:200] if isinstance(enabled_ids, list) else [],
     }
-    mcp = result.get('mcp') if isinstance(result.get('mcp'), dict) else {}
+    mcp = result.get('mcp')
+    if not isinstance(mcp, dict):
+        mcp = {}
     servers = []
     for raw in mcp.get('servers', []) if isinstance(mcp.get('servers'), list) else []:
         if not isinstance(raw, dict):
@@ -772,6 +795,7 @@ def normalize_config(value: dict | None) -> dict:
 
 class AIService:
     supports_model_timeout = True
+    supports_stream_timeout = True
 
     def __init__(self, config: dict, save_callback, data_dir: str = ''):
         self._config = normalize_config(config)
@@ -950,7 +974,7 @@ class AIService:
                 for item in self._config.get('providers', [])
             ]
         if public and section != 'logs':
-            for provider in result.get('providers', []):
+            for provider in result.get('providers') or []:
                 provider['api_key_set'] = bool(provider.get('api_key'))
                 provider['api_key'] = '********' if provider['api_key_set'] else ''
                 saved_health = provider.get('health', {})
@@ -958,7 +982,7 @@ class AIService:
                     health = saved_health.get(model) or self._health.get((provider['id'], model), {})
                     if health:
                         provider.setdefault('health', {})[model] = health
-            for server in result.get('mcp', {}).get('servers', []):
+            for server in (result.get('mcp') or {}).get('servers', []):
                 headers = server.get('headers', {})
                 server['headers_set'] = bool(headers)
                 server['headers'] = {key: '********' for key in headers}
@@ -1013,7 +1037,7 @@ class AIService:
                 [item for item in self._config['providers'] if item['enabled'] and item['id'] != primary['id']],
                 key=lambda item: (-item['priority'], item['id']),
             ))
-        result = []
+        result: list[tuple[dict, str]] = []
         for provider in providers:
             if model:
                 disabled = set(provider.get('disabled_models', []))
@@ -1036,6 +1060,19 @@ class AIService:
                 )
             result.extend((provider, candidate) for candidate in models if candidate)
         return result
+
+    def _chat_candidates(self, provider_id: str, model: str, remaining: float | None) -> list[tuple[dict, str]]:
+        candidates = self._candidates(provider_id, model)
+        if not self._config['auto_switch'] or model:
+            return candidates[:1]
+        if remaining is None:
+            return candidates
+        now = time.monotonic()
+        self._cooldowns = {k: v for k, v in self._cooldowns.items() if v > now}
+        # 保留管理员优先级，全部冷却时先尝试最早恢复的模型。
+        return sorted(
+            candidates, key=lambda pair: self._cooldowns.get((pair[0]['id'], pair[1]), 0),
+        )[:2]
 
     async def fetch_models(self, provider_id: str) -> list[str]:
         provider = self._provider(provider_id)
@@ -1171,6 +1208,7 @@ class AIService:
                             _provider_endpoint(provider, 'image_edit_path'), headers=headers, data=form,
                         )
                     else:
+                        image_payload: dict[str, object]
                         if provider.get('api_type') == 'novelai':
                             width, height = (int(item) for item in image_size.split('x', 1))
                             image_payload = {
@@ -1309,12 +1347,13 @@ class AIService:
 
     async def _request(self, provider: dict, payload: dict, run_id: str = '') -> dict:
         adapted = _adapt_chat_payload(provider, payload)
-        for attempt in range(3):
+        # 两个兼容参数各可修正一次，最后一次请求直接返回结果或抛出上游异常。
+        for _ in range(2):
             try:
                 return await self._request_once(provider, adapted, run_id)
             except AIProviderError as error:
                 detail = str(error).lower()
-                if attempt == 2 or not any(code in detail for code in ('http 400', 'http 422')):
+                if not any(code in detail for code in ('http 400', 'http 422')):
                     raise
                 if 'max_tokens' in detail and 'max_tokens' in adapted:
                     adapted['max_completion_tokens'] = adapted.pop('max_tokens')
@@ -1322,6 +1361,7 @@ class AIService:
                     adapted.pop('temperature')
                 else:
                     raise
+        return await self._request_once(provider, adapted, run_id)
 
     async def _request_once(self, provider: dict, payload: dict, run_id: str = '') -> dict:
         headers = _provider_headers(provider, content_type='application/json')
@@ -1391,7 +1431,7 @@ class AIService:
     async def _stream_candidate(
         self, provider: dict, model: str, messages: list[dict],
         system_prompt: str, temperature: float | None, max_tokens: int | None, run_id: str = '',
-    ) -> AsyncIterator[dict]:
+    ) -> AsyncGenerator[dict, None]:
         payload_messages = copy.deepcopy(messages)
         if system_prompt:
             payload_messages.insert(0, {'role': 'system', 'content': system_prompt})
@@ -1469,8 +1509,9 @@ class AIService:
                             if isinstance(part, dict)
                         )
                     content = _strip_hidden_reasoning(str(content or ''))
-                    if content:
-                        yield {'type': 'delta', 'text': content}
+                    if not content:
+                        raise AIProviderError('stream response contained no text')
+                    yield {'type': 'delta', 'text': content}
                     if run_id:
                         self.audit.attempt_finish(
                             run_id, attempt_id, status='success', http_status=response.status,
@@ -1480,7 +1521,7 @@ class AIService:
                     yield {'type': 'done', 'usage': data.get('usage') or {}}
                     return
 
-                usage = {}
+                usage: dict = {}
                 saw_delta = False
                 response_text = []
                 first_token_ms = None
@@ -1553,21 +1594,24 @@ class AIService:
         session_id: str = '',
         runtime_prompt: str = '',
         prepare_context: bool = True,
-    ) -> AsyncIterator[dict]:
+        consumer_plugin: str = '',
+        model_timeout: float | None = None,
+    ) -> AsyncGenerator[dict, None]:
         if not self._config['enabled']:
             raise AIServiceError('AI module is disabled')
+        remaining = max(0.0, float(model_timeout or 0)) or None
         run_id = self.runtime.begin_run(session_id)
         error_text = ''
         started_output = False
         final_text = []
-        final_usage = {}
-        self.audit.start(run_id, kind='stream', session_id=session_id, consumer_plugin='', request={
+        final_usage: dict = {}
+        self.audit.start(run_id, kind='stream', session_id=session_id, consumer_plugin=consumer_plugin, request={
             'messages': messages, 'system_prompt': system_prompt, 'runtime_prompt': runtime_prompt,
             'provider_id': provider_id, 'model': model, 'temperature': temperature,
-            'max_tokens': max_tokens,
+            'max_tokens': max_tokens, 'model_timeout': remaining,
         })
         try:
-            candidates = self._candidates(provider_id, model)
+            candidates = self._chat_candidates(provider_id, model, remaining)
             if not candidates:
                 raise AIServiceError('no available AI provider')
             prepared_messages = (
@@ -1581,34 +1625,63 @@ class AIService:
             ]
             combined_prompt = '\n\n'.join(item.strip() for item in prompts if str(item).strip())
             last_error = None
-            for provider, candidate_model in candidates:
+            for index, (provider, candidate_model) in enumerate(candidates):
+                key = (provider['id'], candidate_model)
+                can_switch = index + 1 < len(candidates)
+                first_wait = min(12.0, remaining * 0.45) if remaining and can_switch else None
                 try:
-                    async for event in self._stream_candidate(
+                    async with aclosing(self._stream_candidate(
                         provider, candidate_model, prepared_messages, combined_prompt,
                         temperature, max_tokens,
                         run_id,
-                    ):
-                        event['run_id'] = run_id
-                        if event.get('type') == 'delta':
-                            started_output = True
-                            final_text.append(str(event.get('text') or ''))
-                        elif event.get('type') == 'done':
-                            final_usage = event.get('usage') or {}
-                        yield event
+                    )) as source:
+                        while True:
+                            # 只计等待上游的时间，yield 后的 QQ 投递不占用模型预算。
+                            wait = first_wait if first_wait is not None and not started_output else remaining
+                            if wait is not None and wait <= 0:
+                                raise TimeoutError('模型等待时间已用完')
+                            start = time.monotonic()
+                            try:
+                                async with asyncio.timeout(wait):
+                                    event = await anext(source, None)
+                            except TimeoutError as exc:
+                                raise TimeoutError('流式模型响应超时') from exc
+                            finally:
+                                elapsed = time.monotonic() - start
+                                if remaining is not None:
+                                    remaining -= elapsed
+                                if first_wait is not None:
+                                    first_wait -= elapsed
+                            if event is None:
+                                break
+                            event['run_id'] = run_id
+                            if event.get('type') == 'delta' and event.get('text'):
+                                started_output = True
+                                final_text.append(str(event['text']))
+                            elif event.get('type') == 'done':
+                                final_usage = event.get('usage') or {}
+                            yield event
+                    self._cooldowns.pop(key, None)
                     return
                 except (AIProviderError, aiohttp.ClientError, TimeoutError) as error:
                     last_error = error
                     self.audit.fail_running_attempt(run_id, str(error))
-                    self._health[(provider['id'], candidate_model)] = {
+                    self._health[key] = {
                         'ok': False, 'error': str(error)[:160], 'checked_at': int(time.time()),
                     }
+                    if remaining is not None and not model and (
+                        isinstance(error, (TimeoutError, aiohttp.ClientConnectionError))
+                        or str(error).startswith(('HTTP 429:', 'HTTP 5'))
+                    ):
+                        self._cooldowns[key] = time.monotonic() + 60
+                    if started_output or not can_switch or (remaining is not None and remaining <= 0):
+                        raise
                     self.audit.event(run_id, 'failover', {
                         'provider_id': provider['id'], 'model': candidate_model, 'error': str(error),
+                        'next_model': candidates[index + 1][1],
                     })
-                    if started_output or not self._config['auto_switch'] or model:
-                        raise
             raise last_error or AIServiceError('all AI providers failed')
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, GeneratorExit):
             error_text = 'interrupted'
             self.audit.fail_running_attempt(run_id, error_text)
             raise
@@ -1665,18 +1738,9 @@ class AIService:
             'model_timeout': remaining,
         })
         try:
-            candidates = self._candidates(provider_id, model)
+            candidates = self._chat_candidates(provider_id, model, remaining)
             if not candidates:
                 raise AIServiceError('没有可用的 AI 接口')
-            if not self._config['auto_switch'] or model:
-                candidates = candidates[:1]
-            elif remaining is not None:
-                now = time.monotonic()
-                self._cooldowns = {k: v for k, v in self._cooldowns.items() if v > now}
-                # 稳定排序保留管理员设置的优先级。全部冷却时先尝试最早恢复的模型。
-                candidates = sorted(
-                    candidates, key=lambda pair: self._cooldowns.get((pair[0]['id'], pair[1]), 0),
-                )[:2]
             prepared_messages = (
                 self.runtime.prepare_context(messages)
                 if prepare_context and self._config.get('context', {}).get('compress_enabled', True)
@@ -1789,7 +1853,7 @@ class AIService:
             if required:
                 if not execute_tools:
                     raise AIServiceError('单轮生成不能预执行必要工具')
-                evidence_messages = []
+                evidence_messages: list[dict[str, object]] = []
                 for index, name in enumerate(required):
                     call_id = f'required_{run_id}_{index}'
                     result = await combined_handler(name, {})
@@ -1922,7 +1986,7 @@ class AIService:
             payload['tools'] = tools
             payload['tool_choice'] = 'required' if completion_validator is not None else 'auto'
         rounds = self._config['max_tool_rounds'] if max_tool_rounds is None else max_tool_rounds
-        tool_events = []
+        tool_events: list[dict[str, object]] = []
         for _round in range(max(1, rounds + 1)):
             try:
                 data = await request(payload)

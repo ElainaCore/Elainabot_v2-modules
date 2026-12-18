@@ -330,7 +330,7 @@ _REFERENCE = {
     ('POST', '/api/openapi/v2/proxy'): '开放平台的转发入口。可在「平台管理」目录选择具体业务请求。',
 }
 
-_SCHEMAS = {
+_SCHEMAS: dict[tuple[str, str], dict] = {
     ('GET', '/health'): {'name': '框架健康检查'},
     ('GET', '/api/bots'): {'name': '查询框架机器人列表'},
     ('GET', '/api/system/info'): {'name': '查询框架系统信息'},

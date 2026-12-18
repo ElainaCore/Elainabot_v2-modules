@@ -32,7 +32,7 @@ from contextlib import asynccontextmanager
 
 import psutil
 from core.base.logger import EXTENSION, get_logger
-from modules.renderer.base import IdleEngine
+from ..base import IdleEngine
 
 log = get_logger(EXTENSION, 'Playwright')
 _INSTALL_TIMEOUT = 300
@@ -92,7 +92,7 @@ def _system_browser_executable(browser):
     """查找可复用的系统 Chromium 浏览器，避免服务器必须下载 Playwright 浏览器。"""
     if browser != 'chromium':
         return ''
-    candidates = []
+    candidates: list[str] = []
     if os.name == 'nt':
         roots = [
             os.environ.get('PROGRAMFILES'),
@@ -321,7 +321,7 @@ class PlaywrightRenderer(IdleEngine):
                 await self._close_browser()
 
     async def _open_page(self, viewport):
-        if not await self._ensure_browser():
+        if not await self._ensure_browser() or self._browser is None:
             raise RuntimeError(f'Playwright 浏览器不可用: {self._last_error or "未知原因"}')
 
         vw = viewport[0] if viewport else self._cfg.get('default_viewport_width', 1280)
@@ -334,7 +334,7 @@ class PlaywrightRenderer(IdleEngine):
                 raise
             log.warning(f'浏览器连接已断开, 尝试重启: {e}')
             await self._close_browser()
-            if not await self._ensure_browser():
+            if not await self._ensure_browser() or self._browser is None:
                 raise RuntimeError(f'Playwright 浏览器重启失败: {self._last_error or "未知原因"}') from e
             return await self._browser.new_page(viewport={'width': vw, 'height': vh})
 

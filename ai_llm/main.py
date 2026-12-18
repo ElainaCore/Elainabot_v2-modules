@@ -19,7 +19,7 @@ from .app.service import DEFAULT_CONFIG, AIService
 __module_meta__ = {
     'name': 'AI LLM 服务',
     'description': '统一管理模型接口、工具执行、MCP、Skills 与调用日志',
-    'version': '1.4.0',
+    'version': '1.5.1',
     'author': 'ElainaBot',
 }
 
@@ -43,7 +43,7 @@ async def setup(ctx):
     global _instance, _ctx, _refresh_task
     _ctx = ctx
     existing = ctx.read_config()
-    defaults = DEFAULT_CONFIG
+    defaults = dict(DEFAULT_CONFIG)
     if not existing.get('providers'):
         bot_root = os.path.dirname(os.path.dirname(ctx.module_dir))
         migrated = load_ai_dev_config(

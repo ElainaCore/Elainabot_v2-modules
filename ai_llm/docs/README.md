@@ -204,6 +204,8 @@ result = await service.run_agent(
 async for event in service.stream_complete(
     messages=[{'role': 'user', 'content': '你好'}],
     session_id='my_plugin:user-1',
+    consumer_plugin='my_plugin',
+    model_timeout=30,
     prepare_context=False,
 ):
     if event.get('type') == 'delta':
@@ -212,7 +214,7 @@ async for event in service.stream_complete(
         usage = event.get('usage', {})
 ```
 
-流式入口用于文本生成；工具执行使用 `complete()`。流式输出开始后不会切换到另一个模型重放正文。
+流式入口用于生成正文。需要工具时使用 `complete()`。从 1.5 起，可选的 `consumer_plugin` 标明调用来源，`model_timeout` 限制等待模型的累计秒数，不计消费方发送消息的时间。设置正值后，允许自动切换时最多尝试两个模型，首选模型有备选时最多等待 12 秒取得首段正文。开始输出正文后不会切换模型重放。
 
 ## 职责精简与升级
 
@@ -221,18 +223,6 @@ async for event in service.stream_complete(
 人格、上下文持久化、用户记忆和主动问候由聊天陪伴等业务插件负责；AstrBot 适配由独立的基座插件负责。原有 `complete()`、`stream_complete()`、`run_agent()` 和原生工具注册保留。
 
 旧 `persona`、`cron_jobs` 设置不再生效，保存新配置前会在数据目录归档为 `retired_features.json`，便于迁移；既有 `ai_service.db` 与 `plugin_configs` 文件不会删除或修改。旧计划任务不会继续运行。使用已移除接口的第三方插件需要迁移到原生调用，移除的关键字参数会明确报错。
-
-## 验证
-
-在模块仓库根目录运行：
-
-```text
-python -B -m unittest discover -s ai_llm/tests -v
-node ai_llm/tests/test_providers.cjs
-node ai_llm/tests/test_agent_tools.cjs
-```
-
-测试不连接外部模型，覆盖参数保留、绑定方法、插件隔离、注册原子性、单轮生成、工具循环与超时、故障切换、流式输出、卸载取消及面板页面完整性。
 
 ## 简化接口设置
 

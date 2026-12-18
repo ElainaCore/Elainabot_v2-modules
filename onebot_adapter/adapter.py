@@ -15,9 +15,10 @@ from modules.onebot_adapter.event_dispatcher import GroupNameResolver, OneBotEve
 from modules.onebot_adapter.hook_adapter import HookAdapter
 from modules.onebot_adapter.lib.id_mapper import IDMapper
 from modules.onebot_adapter.network_runtime import OneBotNetworkRuntime
+from modules.onebot_adapter.response_builder import ResponseBuilder
 
 if TYPE_CHECKING:
-    from core.bot.manager import BotManager
+    from core.application import Application
     from core.message.event import Event
     from core.module.manager import ModuleContext
     from modules.onebot_adapter.lib.http_server import OneBotHTTPServer
@@ -40,7 +41,7 @@ class OneBotAdapter:
         self._hook_adapter = HookAdapter(self.log)
         self._actx = ActionContext(log=self.log)
         self._action_registry: ActionRegistry | None = None
-        self._bm: BotManager | None = None
+        self._bm: Application | None = None
 
         self._group_name_resolver = GroupNameResolver(self.log)
         # 保留旧属性，便于现有扩展检查或清空缓存。
@@ -140,7 +141,7 @@ class OneBotAdapter:
             self._actx.bm = self._bm
 
     @staticmethod
-    def _get_bot_manager() -> BotManager | None:
+    def _get_bot_manager() -> Application | None:
         try:
             from core.application import get_app
 
@@ -252,4 +253,6 @@ class OneBotAdapter:
         echo: str | None = None,
         appid: str = '',
     ) -> dict[str, Any]:
+        if self._action_registry is None:
+            return ResponseBuilder.fail('OneBot 适配器尚未启动', echo=echo)
         return await self._action_registry.dispatch(action, params, echo, appid)

@@ -433,7 +433,7 @@ class MySQLPool:
 # reload 仅 pop `modules.datastore` 主模块, 本子模块留在 sys.modules 中,
 # 因此这里的全局持有器可跨 datastore 重载存活, 实现连接池平滑热更 (无重连空窗)。
 
-_holder = {'sig': None, 'pool': None, 'pending_close': None}
+_holder: dict = {'sig': None, 'pool': None, 'pending_close': None}
 
 _SIG_KEYS = (
     'host', 'port', 'user', 'password', 'database', 'charset', 'minsize', 'maxsize',

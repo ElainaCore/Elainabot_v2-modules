@@ -15,7 +15,7 @@ from core.message.sender import MessageSender
 from modules.onebot_adapter.lib.id_mapper import IDMapper
 
 if TYPE_CHECKING:
-    from core.bot.manager import BotManager
+    from core.application import Application
     from core.storage.log import LogService
 
 
@@ -30,7 +30,7 @@ class ActionContext:
     qq_map: dict[str, int] = field(default_factory=dict)  # {appid_str: robot_qq_int}
     default_qq: int = 0
     current_appid: str = ''  # 当前 action 上下文的 appid
-    bm: BotManager | None = None  # BotManager 引用 (用于 push_ws 获取 bot 信息)
+    bm: Application | None = None  # Application 引用 (用于 push_ws 获取 bot 信息)
 
     # ==================== 服务访问 ====================
 

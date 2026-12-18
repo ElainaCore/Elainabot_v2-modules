@@ -782,7 +782,6 @@ async def _t_test_command(
         ev.is_group = True
         ev.is_at_self = True
         ev.group_id = str(group_id)
-        ev.group_openid = str(group_id)
     else:
         ev.event_type = "C2C_MESSAGE_CREATE"
         ev.is_direct = True
@@ -1126,7 +1125,7 @@ async def _t_verify_change(
 
     if command_text and not plugin:
         raise ValueError("提供 command_text 时必须同时提供 plugin")
-    steps = []
+    steps: list[dict] = []
 
     async def report():
         diffs = []

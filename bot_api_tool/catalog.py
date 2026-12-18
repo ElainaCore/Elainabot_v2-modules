@@ -5,7 +5,7 @@ import re
 _DOCS = 'https://bot.q.qq.com/wiki/develop/api-v2/'
 _SDK_DOCS = 'https://github.com/tencent-connect/bot-docs/blob/main/docs/develop/pythonsdk/api/'
 _GO_SDK = 'https://github.com/tencent-connect/botgo/blob/master/openapi/v1/'
-CATALOG = []
+CATALOG: list[dict] = []
 
 
 def endpoint(group, name, method, route, *, doc='', body=None, fields=None, query=None, examples=None, note='', access='', events=None):

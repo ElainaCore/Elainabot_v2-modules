@@ -60,22 +60,22 @@ class SegmentParser:
 
     # ==================== 各类型解析策略 ====================
 
-    @classmethod
-    def _parse_text(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_text(seg_data: dict, pm: ParsedMessage) -> None:
         pm.text_content += seg_data.get('text', '')
         pm.msg_type = 'text'
 
-    @classmethod
-    def _parse_raw_text(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_raw_text(seg_data: dict, pm: ParsedMessage) -> None:
         pm.text_content += seg_data.get('text', '')
         pm.msg_type = 'raw_text'
 
-    @classmethod
-    def _parse_at(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_at(seg_data: dict, pm: ParsedMessage) -> None:
         pm.text_content += f'@{seg_data.get("qq", "")}'
 
-    @classmethod
-    def _parse_image(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_image(seg_data: dict, pm: ParsedMessage) -> None:
         if pm.image_data is not None:
             return
         file = seg_data.get('file') or seg_data.get('url')
@@ -86,8 +86,8 @@ class SegmentParser:
         else:
             pm.image_data = ImageDecoder.decode(file)
 
-    @classmethod
-    def _parse_record(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_record(seg_data: dict, pm: ParsedMessage) -> None:
         """语音消息段"""
         pm.msg_type = 'record'
         file = seg_data.get('file') or seg_data.get('url')
@@ -98,8 +98,8 @@ class SegmentParser:
         else:
             pm.voice_data = ImageDecoder.decode(file)
 
-    @classmethod
-    def _parse_video(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_video(seg_data: dict, pm: ParsedMessage) -> None:
         """视频消息段"""
         pm.msg_type = 'video'
         file = seg_data.get('file') or seg_data.get('url')
@@ -110,8 +110,8 @@ class SegmentParser:
         else:
             pm.video_data = ImageDecoder.decode(file)
 
-    @classmethod
-    def _parse_file(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_file(seg_data: dict, pm: ParsedMessage) -> None:
         """文件消息段"""
         pm.msg_type = 'file'
         file = seg_data.get('file') or seg_data.get('url')
@@ -123,14 +123,14 @@ class SegmentParser:
             pm.file_data = ImageDecoder.decode(file)
         pm.file_name = seg_data.get('name') or seg_data.get('file_name')
 
-    @classmethod
-    def _parse_markdown(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_markdown(seg_data: dict, pm: ParsedMessage) -> None:
         """Markdown 消息段"""
         pm.msg_type = 'markdown'
         pm.markdown_content = seg_data.get('content', '') or seg_data.get('data', '')
 
-    @classmethod
-    def _parse_ark(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_ark(seg_data: dict, pm: ParsedMessage) -> None:
         """Ark 卡片消息段，参数语义与 core 的 reply_ark 一致。"""
         pm.msg_type = 'ark'
         if not isinstance(seg_data, dict):
@@ -149,8 +149,8 @@ class SegmentParser:
         pm.ark_args = list(args)
         pm.ark_kwargs = dict(kwargs)
 
-    @classmethod
-    def _parse_reply(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_reply(seg_data: dict, pm: ParsedMessage) -> None:
         """回复 (引用) 消息段"""
         mid = seg_data.get('message_id') or seg_data.get('id')
         if mid:
@@ -159,8 +159,8 @@ class SegmentParser:
                 'ignore_get_message_error': True,
             }
 
-    @classmethod
-    def _parse_keyboard(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_keyboard(seg_data: dict, pm: ParsedMessage) -> None:
         """键盘 / 按钮消息段
 
         OneBot 扩展格式:
@@ -177,8 +177,8 @@ class SegmentParser:
             # 包装为单行
             pm.buttons = [{'buttons': btns}]
 
-    @classmethod
-    def _parse_face(cls, seg_data: dict, pm: ParsedMessage) -> None:
+    @staticmethod
+    def _parse_face(seg_data: dict, pm: ParsedMessage) -> None:
         """QQ 表情 (转义为 [CQ:face,id=xxx])"""
         fid = seg_data.get('id', '')
         pm.text_content += f'[CQ:face,id={fid}]'
@@ -186,19 +186,19 @@ class SegmentParser:
     # ==================== 聚合解析 ====================
 
     _SEGMENT_HANDLERS = {
-        'text': _parse_text.__func__,
-        'raw_text': _parse_raw_text.__func__,
-        'at': _parse_at.__func__,
-        'image': _parse_image.__func__,
-        'record': _parse_record.__func__,
-        'video': _parse_video.__func__,
-        'file': _parse_file.__func__,
-        'markdown': _parse_markdown.__func__,
-        'ark': _parse_ark.__func__,
-        'reply': _parse_reply.__func__,
-        'keyboard': _parse_keyboard.__func__,
-        'button': _parse_keyboard.__func__,  # 别名
-        'face': _parse_face.__func__,
+        'text': _parse_text,
+        'raw_text': _parse_raw_text,
+        'at': _parse_at,
+        'image': _parse_image,
+        'record': _parse_record,
+        'video': _parse_video,
+        'file': _parse_file,
+        'markdown': _parse_markdown,
+        'ark': _parse_ark,
+        'reply': _parse_reply,
+        'keyboard': _parse_keyboard,
+        'button': _parse_keyboard,  # 别名
+        'face': _parse_face,
     }
 
     @classmethod
@@ -231,7 +231,7 @@ class SegmentParser:
             seg_data = seg.get('data', {})
             handler = cls._SEGMENT_HANDLERS.get(seg_type)
             if handler:
-                handler(cls, seg_data, pm)
+                handler(seg_data, pm)
 
         return pm
 
@@ -243,6 +243,6 @@ class SegmentParser:
         # 回退: 逐段处理
         handler = cls._SEGMENT_HANDLERS.get(seg_type)
         if handler:
-            handler(cls, seg_data, pm)
+            handler(seg_data, pm)
             return
         pm.error = f'未支持的segment类型:{seg_type}'

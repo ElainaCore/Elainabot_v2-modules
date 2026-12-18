@@ -50,6 +50,12 @@ class IDMapper:
             self._db.close()
             self._db = None
 
+    @property
+    def _connection(self) -> sqlite3.Connection:
+        if self._db is None:
+            raise RuntimeError('ID 映射数据库尚未打开')
+        return self._db
+
     async def to_qq(self, openid: str, id_type: str = 'user') -> int:
         """openid → qq_id (不存在则自动生成)"""
         if not openid:
@@ -61,7 +67,7 @@ class IDMapper:
             return cached
 
         # 查库
-        row = self._db.execute('SELECT qq_id FROM id_map WHERE openid=? AND id_type=?', (openid, id_type)).fetchone()
+        row = self._connection.execute('SELECT qq_id FROM id_map WHERE openid=? AND id_type=?', (openid, id_type)).fetchone()
         if row:
             qq_id = row[0]
             self._cache_fwd[key] = qq_id
@@ -73,11 +79,11 @@ class IDMapper:
             qq_id = random.randint(_QQ_MIN, _QQ_MAX)
             if qq_id not in self._cache_rev:
                 try:
-                    self._db.execute(
+                    self._connection.execute(
                         'INSERT INTO id_map (openid, qq_id, id_type) VALUES (?, ?, ?)',
                         (openid, qq_id, id_type),
                     )
-                    self._db.commit()
+                    self._connection.commit()
                     self._cache_fwd[key] = qq_id
                     self._cache_rev[qq_id] = key
                     return qq_id
@@ -91,7 +97,7 @@ class IDMapper:
         if cached is not None:
             return cached
 
-        row = self._db.execute('SELECT openid, id_type FROM id_map WHERE qq_id=?', (qq_id,)).fetchone()
+        row = self._connection.execute('SELECT openid, id_type FROM id_map WHERE qq_id=?', (qq_id,)).fetchone()
         if row:
             openid, id_type = row
             key = (openid, id_type)
@@ -106,5 +112,5 @@ class IDMapper:
         if result and result[1] == id_type:
             return result[0]
         # 类型不匹配时尝试精确查询
-        row = self._db.execute('SELECT openid FROM id_map WHERE qq_id=? AND id_type=?', (qq_id, id_type)).fetchone()
+        row = self._connection.execute('SELECT openid FROM id_map WHERE qq_id=? AND id_type=?', (qq_id, id_type)).fetchone()
         return row[0] if row else None

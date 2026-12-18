@@ -36,7 +36,10 @@ class _PublicResolver(aiohttp.abc.AbstractResolver):
         )
         result = []
         for family_value, _, proto, _, sockaddr in rows:
-            address = ipaddress.ip_address(sockaddr[0].split('%', 1)[0])
+            host_address = sockaddr[0]
+            if not isinstance(host_address, str):
+                raise OSError('无法识别目标地址')
+            address = ipaddress.ip_address(host_address.split('%', 1)[0])
             if not address.is_global:
                 raise OSError('目标解析到非公网地址')
             result.append({
@@ -91,7 +94,7 @@ class AgentRuntime:
 
     def status(self, details: bool = True) -> dict:
         running = sum(1 for item in self._runs.values() if item['status'] == 'running')
-        result = {
+        result: dict[str, int | list[dict] | dict[str, str]] = {
             'running': running,
             'mcp_tools': len(self._mcp_tools),
         }
@@ -126,7 +129,7 @@ class AgentRuntime:
         signature = self._skills_signature()
         if signature == self._skills_cache_key:
             return copy.deepcopy(self._skills_cache)
-        result = []
+        result: list[dict] = []
         if not os.path.isdir(self.skills_dir):
             return result
         for skill_id in sorted(os.listdir(self.skills_dir)):
@@ -292,7 +295,8 @@ class AgentRuntime:
             return result
         keep_ratio = min(0.8, max(0.1, float(settings.get('keep_recent_ratio', 0.25))))
         budget = max(1, int(max_tokens * keep_ratio)) * 3
-        recent, size = [], 0
+        recent: list[dict] = []
+        size = 0
         for item in reversed(result):
             item_size = len(json.dumps(item, ensure_ascii=False, default=str))
             if len(recent) >= 2 and size + item_size > budget:
@@ -302,7 +306,7 @@ class AgentRuntime:
         recent = list(reversed(recent))
         omitted_items = result[:max(0, len(result) - len(recent))]
         summary_budget = max(300, int(max_tokens * (1.0 - keep_ratio)) * 3)
-        summary_lines = []
+        summary_lines: list[str] = []
         summary_size = 0
         for item in omitted_items:
             role = str(item.get('role') or 'unknown')
@@ -493,7 +497,9 @@ class AgentRuntime:
     def interrupt(self, target: str) -> bool:
         run_id = self._session_runs.get(target, target)
         item = self._runs.get(run_id)
-        task = item.get('task') if item else None
+        if item is None:
+            return False
+        task = item.get('task')
         if not task or task.done():
             return False
         item['status'] = 'interrupted'

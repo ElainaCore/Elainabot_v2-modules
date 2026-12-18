@@ -10,6 +10,7 @@ _TRIM_EVERY = 4
 _task_count = 0
 _initialized = False
 
+_libc: ctypes.CDLL | None
 try:
     _libc = ctypes.CDLL('libc.so.6')
 except OSError:

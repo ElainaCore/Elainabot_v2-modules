@@ -160,9 +160,9 @@ class _JsonProcess:
         self.on_request = on_request
         self.plugin_name = plugin_name or plugin_dir.name
         self.plugin_ctx = plugin_ctx
-        self.process = None
-        self._reader_task = None
-        self._stderr_task = None
+        self.process: asyncio.subprocess.Process | None = None
+        self._reader_task: asyncio.Task[None] | None = None
+        self._stderr_task: asyncio.Task[None] | None = None
         self._pending: dict[str, asyncio.Future] = {}
         self._active_events: dict[str, Any] = {}
         self._write_lock = asyncio.Lock()
@@ -212,10 +212,10 @@ class _JsonProcess:
                     continue
                 kind = msg.get('type')
                 if kind == 'ready':
-                    self.handlers = msg.get('handlers') if isinstance(msg.get('handlers'), list) else []
-                    self.interceptors = msg.get('interceptors') if isinstance(msg.get('interceptors'), list) else []
-                    self.meta = msg.get('meta') if isinstance(msg.get('meta'), dict) else {}
-                    self.lifecycle = msg.get('lifecycle') if isinstance(msg.get('lifecycle'), dict) else {}
+                    self.handlers = msg['handlers'] if isinstance(msg.get('handlers'), list) else []
+                    self.interceptors = msg['interceptors'] if isinstance(msg.get('interceptors'), list) else []
+                    self.meta = msg['meta'] if isinstance(msg.get('meta'), dict) else {}
+                    self.lifecycle = msg['lifecycle'] if isinstance(msg.get('lifecycle'), dict) else {}
                     if self._ready is not None and not self._ready.done():
                         self._ready.set_result(True)
                 elif kind in ('response', 'event_result'):
@@ -367,6 +367,8 @@ class SdkToolRuntime:
         self._watch_task = asyncio.create_task(self._watch_loop())
 
     async def _load_plugin(self, plugin_dir: Path):
+        if self.plugin_manager is None:
+            raise RuntimeError('插件管理器尚未就绪')
         manifest_path = plugin_dir / 'elaina-plugin.json'
         if not manifest_path.is_file():
             return
@@ -458,6 +460,8 @@ class SdkToolRuntime:
             self.plugin_manager._rebuild_handler_list()
 
     def _register_plugin(self, name, plugin_dir, process, plugin_ctx, meta):
+        if self.plugin_manager is None:
+            raise RuntimeError('插件管理器尚未就绪')
         plugin = PluginInfo(name, str(plugin_dir))
         plugin.ctx = plugin_ctx
         plugin.is_large = True
@@ -630,7 +634,9 @@ class SdkToolRuntime:
         if module_name != 'image_hosting' or not _IMAGE_HOSTING_METHOD.fullmatch(method):
             raise ValueError(f'不支持的模块 API: {module_name}.{method}')
         app = get_app()
-        module = app.module_manager.get(module_name) if app and app.module_manager else None
+        if app is None or app.module_manager is None:
+            return None
+        module = app.module_manager.get(module_name)
         if module is None:
             return None
         args, options = _rpc_arguments(params)

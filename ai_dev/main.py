@@ -100,7 +100,7 @@ async def setup(ctx):
     await asyncio.to_thread(_migrate_legacy_settings, data_dir, legacy_data)
     store = getattr(app, "_ai_dev_store", None)
     if store is None or Path(store._data_dir).resolve() != data_dir:
-        app._ai_dev_store = await asyncio.to_thread(AIStore, str(data_dir))
+        setattr(app, "_ai_dev_store", await asyncio.to_thread(AIStore, str(data_dir)))
 
     # 模块可能由有机器人绑定的插件启用，路由与中央能力任务应由模块持有。
     with use_plugin_scope(None):
