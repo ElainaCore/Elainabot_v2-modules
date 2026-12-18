@@ -73,7 +73,8 @@ _SUBSCRIBE_KEYBOARD = {
         ]
     }
 }
-_C2C_FIELDS = {
+_SUGGEST_PROMPTS = [{'text': '查看帮助'}, {'text': '继续'}]
+_MESSAGE_FIELDS = {
     'msg_id': '',
     'event_id': '',
     'msg_seq': 1,
@@ -83,23 +84,6 @@ _C2C_FIELDS = {
     'message_reference': {'message_id': ''},
     'card': _CARD,
     'subscribe_id': '',
-    'prompt_keyboard': {
-        'keyboard': {
-            'content': {
-                'rows': [
-                    {
-                        'buttons': [
-                            {
-                                'id': 'prompt',
-                                'render_data': {'label': '帮助', 'visited_label': '帮助', 'style': 1},
-                                'action': {'type': 2, 'data': '帮助', 'enter': True},
-                            }
-                        ]
-                    }
-                ]
-            }
-        }
-    },
 }
 _C2C_EXAMPLES = {
     '被动回复': {'msg_type': 0, 'content': _TEST_TEXT, 'msg_id': '', 'msg_seq': 1},
@@ -130,7 +114,7 @@ endpoint(
     'POST',
     '/v2/groups/{group_openid}/messages',
     body={'msg_type': 0, 'content': _TEST_TEXT},
-    fields=_C2C_FIELDS,
+    fields=_MESSAGE_FIELDS,
     examples={**_C2C_EXAMPLES, '@全体成员': {'msg_type': 0, 'content': f'<qqbot-at-everyone /> {_TEST_TEXT}', 'msg_id': ''}},
     note='被动回复填 msg_id 或 event_id。' + _GROUP_REPLY_NOTE + ' @全体成员需有管理员权限，每群每天限 1 次。',
 )
@@ -140,9 +124,10 @@ endpoint(
     'POST',
     '/v2/users/{user_openid}/messages',
     body={'msg_type': 0, 'content': _TEST_TEXT},
-    fields={**_C2C_FIELDS, 'is_wakeup': False, 'input_notify': {'input_type': 1, 'input_second': 5}},
+    fields={**_MESSAGE_FIELDS, 'suggest_prompt': _SUGGEST_PROMPTS, 'is_wakeup': False, 'input_notify': {'input_type': 1, 'input_second': 5}},
     examples={
         **_C2C_EXAMPLES,
+        '单聊自动建议': {'msg_type': 0, 'content': _TEST_TEXT, 'suggest_prompt': _SUGGEST_PROMPTS, 'msg_id': ''},
         '私聊回复群消息': {'msg_type': 0, 'content': '这是对你群消息的私聊回复。', 'msg_id': '', 'msg_seq': 1},
         '输入中状态': {'msg_type': 6, 'input_notify': {'input_type': 1, 'input_second': 5}, 'msg_id': ''},
     },
@@ -177,8 +162,8 @@ endpoint(
     'POST',
     '/v2/users/{user_openid}/stream_messages',
     body={'input_mode': 'append', 'input_state': 1, 'index': 0, 'content_type': 'markdown', 'content_raw': _TEST_TEXT, 'msg_id': ''},
-    fields={'event_id': '', 'stream_msg_id': '', 'msg_seq': 1, 'is_wakeup': False},
-    note='首次调用从 index 0 开始，后续使用回包里的 stream_msg_id 并递增 index；结束分片使用 input_state 10。',
+    fields={'event_id': '', 'stream_msg_id': '', 'msg_seq': 1, 'is_wakeup': False, 'suggest_prompt': _SUGGEST_PROMPTS},
+    note='首次调用从 index 0 开始，后续使用回包里的 stream_msg_id 并递增 index；普通结束分片使用 input_state 10。附带自动建议时用 input_state 20 结束，suggest_prompt 填 1 至 3 条文本，每条最多 20 字。',
 )
 endpoint(
     _MESSAGE,
