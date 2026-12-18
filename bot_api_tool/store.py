@@ -28,20 +28,27 @@ class PresetStore:
         return [dict(zip(('id', 'name', 'quick_label', 'method', 'route'), row, strict=True)) for row in rows]
 
     async def get(self, preset_id):
-        rows = await asyncio.to_thread(self._execute, 'SELECT payload FROM presets WHERE id = ?', (preset_id,), fetch=True)
+        return await asyncio.to_thread(self._get, preset_id)
+
+    def _get(self, preset_id):
+        rows = self._execute('SELECT payload FROM presets WHERE id = ?', (preset_id,), fetch=True)
         return {'id': preset_id, **json.loads(rows[0][0])} if rows else None
 
     async def save(self, preset, preset_id=None):
+        return await asyncio.to_thread(self._save, preset, preset_id)
+
+    def _save(self, preset, preset_id):
         request = preset['request']
-        fields = (preset['name'], preset['quick_label'], request['method'], request['route'], json.dumps(preset, ensure_ascii=True))
+        payload = json.dumps(preset, ensure_ascii=False, separators=(',', ':'))
+        fields = (preset['name'], preset['quick_label'], request['method'], request['route'], payload)
         if preset_id is None:
             preset_id = uuid4().hex
-            await asyncio.to_thread(
-                self._execute, 'INSERT INTO presets (name, quick_label, method, route, payload, id) VALUES (?, ?, ?, ?, ?, ?)', (*fields, preset_id)
+            self._execute(
+                'INSERT INTO presets (name, quick_label, method, route, payload, id) VALUES (?, ?, ?, ?, ?, ?)', (*fields, preset_id)
             )
         else:
-            changed = await asyncio.to_thread(
-                self._execute, 'UPDATE presets SET name = ?, quick_label = ?, method = ?, route = ?, payload = ? WHERE id = ?', (*fields, preset_id)
+            changed = self._execute(
+                'UPDATE presets SET name = ?, quick_label = ?, method = ?, route = ?, payload = ? WHERE id = ?', (*fields, preset_id)
             )
             if not changed:
                 return None

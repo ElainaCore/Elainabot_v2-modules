@@ -1,9 +1,10 @@
 import {button, element, formatJson, JsonTree, readJson} from './json-editor.js';
-import {sendFramework, sendPlatform} from './browser-requests.js';
+import {responseIssue, sendFramework, sendPlatform} from './browser-requests.js';
 
 const prefix = '/api/ext/bot-api-tool';
 const $ = id => document.getElementById(id);
 const all = selector => [...document.querySelectorAll(selector)];
+const requestFields = all('#request-form > :not(.request-line, #request-error)');
 const clone = value => structuredClone(value);
 const lastBotKey = 'elaina.bot-api-tool.current-bot';
 const tokenRoute = '/app/getAppAccessToken';
@@ -11,16 +12,17 @@ const credentialHeaders = new Set(['authorization', 'cookie', 'set-cookie', 'x-a
 const state = {
   catalog: [], framework: [], presets: [], bots: [], origins: {}, library: 'official', preset: null, source: null,
   edit: 'form', responseTab: 'body', response: null,
-  sending: false, loading: false, saving: false, pathValues: new Map(),
+  sending: null, loading: false, saving: false, pathValues: new Map(),
   categories: new Set(['消息收发', '开放平台管理', '反馈与通知', '机器人与系统', '框架接入', '扩展动态路由']),
 };
 
-async function api(path, method = 'GET', payload) {
+async function api(path, method = 'GET', payload, signal = AbortSignal.timeout(30000)) {
+  const form = payload instanceof FormData;
   const response = await fetch(prefix + path, {
-    method, credentials: 'same-origin',
-    ...(payload === undefined ? {} : {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}),
+    method, signal, credentials: 'same-origin', cache: 'no-store',
+    ...(form ? {body: payload} : payload === undefined ? {} : {headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}),
   });
-  const result = await response.json().catch(() => ({}));
+  const result = await response.json().catch(() => { signal.throwIfAborted(); return {}; });
   if (response.status === 401) throw new Error('管理面板会话已过期，请重新登录后打开此页面。');
   if (!response.ok || !result.success) throw new Error(result.message || `请求失败（HTTP ${response.status}）`);
   return result.data;
@@ -47,12 +49,15 @@ function mayNavigate() {
 function presetPath(id) { return '/preset?' + new URLSearchParams({id}); }
 
 function syncBusy() {
-  $('send').disabled = state.sending || state.loading || Boolean(currentSource()?.reference_only);
-  $('send').textContent = state.sending ? '发送中…' : '发送请求';
-  $('save').disabled = state.loading || state.saving || Boolean(currentSource()?.reference_only);
-  $('new-request').disabled = state.loading || state.sending || state.saving;
-  $('delete').disabled = state.loading || state.sending || state.saving;
-  all('#quick-buttons button, .catalog-item').forEach(item => { item.disabled = state.sending || state.loading || state.saving; });
+  const busy = !mayNavigate();
+  $('send').disabled = $('save').disabled = busy || Boolean(currentSource()?.reference_only);
+  $('send').hidden = Boolean(state.sending);
+  $('stop').hidden = !state.sending;
+  $('new-request').disabled = $('delete').disabled = busy;
+  $('catalog-list').inert = $('quick-buttons').inert = busy;
+  $('bot').disabled = busy;
+  $('method').disabled = $('route').disabled = busy;
+  for (const field of requestFields) field.inert = busy;
 }
 
 function botLabel(id) {
@@ -118,8 +123,23 @@ function methodTag(method) {
   return tag;
 }
 
+const catalogButtons = new WeakMap();
+const searchIndex = new WeakMap();
+const visibleButtons = new Map();
+let selectedButton;
+
+function updateSelection() {
+  selectedButton?.removeAttribute('aria-current');
+  selectedButton = visibleButtons.get(state.preset?.id ?? state.source?.id);
+  selectedButton?.setAttribute('aria-current', 'true');
+}
+
 function catalogItem(item, saved) {
-  const selected = saved ? state.preset?.id === item.id : !state.preset && state.source?.id === item.id;
+  if (catalogButtons.has(item)) {
+    const cached = catalogButtons.get(item);
+    visibleButtons.set(item.id, cached);
+    return cached;
+  }
   const label = element('span', {className: 'item-label'}, [item.name]);
   const badge = item.reference_only ? '只读' : item.access;
   if (badge) label.append(element('span', {className: 'access-pill', textContent: badge}));
@@ -128,13 +148,14 @@ function catalogItem(item, saved) {
     element('span', {className: 'item-route', textContent: item.route}),
   ]);
   const pick = button('', {className: 'catalog-item', title: `${item.method} ${item.route}`});
-  if (selected) pick.setAttribute('aria-current', 'true');
   pick.append(methodTag(item.method), title);
   pick.addEventListener('click', () => {
-    if (selected) return;
+    if (pick === selectedButton || !mayNavigate()) return;
     if (saved) openPreset(item.id, false);
-    else if (mayNavigate()) openDraft(item);
+    else openDraft(item);
   });
+  catalogButtons.set(item, pick);
+  visibleButtons.set(item.id, pick);
   return pick;
 }
 
@@ -144,6 +165,17 @@ function searchTerms() {
 
 function eventKeywords(event) {
   return [event.type, event.name, ...Object.keys(event.data)].join(' ').toLowerCase();
+}
+
+function searchableText(item) {
+  if (!searchIndex.has(item)) {
+    searchIndex.set(item, [
+      item.method, item.route, item.name, item.category, item.quick_label, item.access, item.note,
+      ...Object.keys(item.body ?? {}), ...Object.keys(item.fields ?? {}), ...Object.keys(item.query ?? {}),
+      ...Object.keys(item.examples ?? {}), ...(item.events ?? []).map(eventKeywords),
+    ].join(' ').toLowerCase());
+  }
+  return searchIndex.get(item);
 }
 
 function renderEvents(events = []) {
@@ -166,8 +198,7 @@ function renderEvents(events = []) {
 }
 
 function renderCatalog() {
-  const official = state.catalog.filter(item => !item.target || item.target === 'qq');
-  const platform = state.catalog.filter(item => item.target === 'platform');
+  const {official, platform} = state;
   $('official-count').textContent = official.length;
   $('framework-count').textContent = state.framework.length;
   $('platform-count').textContent = platform.length;
@@ -180,14 +211,12 @@ function renderCatalog() {
   const items = {official, framework: state.framework, platform, saved: state.presets}[state.library];
   const matches = items.filter(item => {
     if (state.library === 'official' && $('limited-only').checked && !item.access) return false;
-    const haystack = [
-      item.method, item.route, item.name, item.category, item.quick_label, item.access, item.note,
-      ...Object.keys(item.body ?? {}), ...Object.keys(item.fields ?? {}), ...Object.keys(item.query ?? {}),
-      ...Object.keys(item.examples ?? {}), ...(item.events ?? []).map(eventKeywords),
-    ].join(' ').toLowerCase();
+    if (!terms.length) return true;
+    const haystack = searchableText(item);
     return terms.every(term => haystack.includes(term));
   });
   const list = $('catalog-list');
+  visibleButtons.clear();
   list.replaceChildren();
   if (!matches.length) {
     list.append(element('p', {className: 'empty muted', textContent: saved && !terms.length ? '保存请求后会在这里显示。' : '没有匹配的接口。'}));
@@ -202,16 +231,22 @@ function renderCatalog() {
     for (const [category, items] of groups) {
       const summary = element('summary', {}, [category, element('span', {textContent: items.length})]);
       const group = element('details', {open: Boolean(terms.length) || state.categories.has(category)}, [summary]);
-      group.append(...items.map(item => catalogItem(item, false)));
-      summary.addEventListener('click', () => {
+      const populate = () => group.append(...items.map(item => catalogItem(item, false)));
+      if (group.open) populate();
+      group.addEventListener('toggle', () => {
+        if (!group.isConnected) return;
+        if (group.open && group.childElementCount === 1) {
+          populate();
+          updateSelection();
+        }
         if (terms.length) return;
-        if (group.open) state.categories.delete(category);
-        else state.categories.add(category);
+        if (group.open) state.categories.add(category);
+        else state.categories.delete(category);
       });
       list.append(group);
     }
   }
-  syncBusy();
+  updateSelection();
 }
 
 function renderQuick() {
@@ -276,7 +311,8 @@ function bodyText() {
 
 function renderKnownFields() {
   const known = Object.keys(state.source?.fields ?? {});
-  const available = known.filter(name => !tree.fields.includes(name));
+  const present = new Set(tree.fields);
+  const available = known.filter(name => !present.has(name));
   const selector = $('known-fields');
   selector.hidden = state.edit !== 'form' || !tree.isObject || !available.length;
   if (!selector.hidden) selector.replaceChildren(new Option('＋ 添加内置字段', ''), ...available.map(name => new Option(name, name)));
@@ -375,9 +411,8 @@ function openDraft(source, preset = null) {
     ...Object.keys(source?.examples ?? {}).map((name, index) => new Option(name, String(index + 1))));
   loadBody(request.body);
   syncTarget();
-  updateHost();
   updateHeading();
-  renderCatalog();
+  updateSelection();
   selectRequestTab(request.body_mode === 'none' && request.query.length ? 'query' : 'body');
   showError('request-error');
   renderResponse();
@@ -391,7 +426,6 @@ async function openPreset(id, run) {
   try {
     const preset = await api(presetPath(id));
     const source = [...state.catalog, ...state.framework].find(item => item.id === preset.source_id) ?? null;
-    if (!run) state.library = 'saved';
     openDraft(source, preset);
     loaded = true;
   } catch (error) {
@@ -419,50 +453,60 @@ function readRequest(forRun = false) {
   };
 }
 
-async function readAttachment() {
+function runPayload(request) {
   const file = $('file').files[0];
-  if (!file || $('body-mode').value !== 'multipart') return undefined;
+  if (!file || request.body_mode !== 'multipart') return {request};
   if (file.size > 5 * 1024 * 1024) throw new Error('测试附件不能超过 5 MiB。');
-  const base64 = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('读取测试附件失败。'));
-    reader.onload = () => resolve(reader.result.split(',')[1]);
-    reader.readAsDataURL(file);
-  });
-  return {name: file.name, content_type: file.type, base64};
+  if (!request.file_field.trim()) throw new Error('请填写附件的文件字段名。');
+  const form = new FormData();
+  form.append('request', JSON.stringify(request));
+  form.append('attachment', file);
+  return form;
 }
 
 async function sendRequest() {
-  if (state.sending || state.loading) return;
-  state.sending = true;
+  if (!mayNavigate() || currentSource()?.reference_only) return;
+  const controller = new AbortController();
+  state.sending = controller;
   showError('request-error');
   syncBusy();
-  renderResponse(null, '正在等待接口响应…');
+  renderResponse(null, '正在等待接口响应…', '停止等待不会撤销已发送的请求。');
   try {
     const request = readRequest(true);
+    for (const [key, value] of Object.entries(request.path_params)) {
+      if (!value.trim()) throw new Error(`请填写路径参数 ${key}。`);
+    }
     let result;
     if (request.target === 'framework') {
       const matched = state.framework.find(item => item.method === request.method && item.route === request.route);
-      result = await sendFramework(request, $('file').files[0], matched);
+      result = await sendFramework(request, $('file').files[0], matched, controller.signal);
     } else if (request.target === 'platform') {
-      const matched = state.catalog.find(item => item.target === 'platform' && item.method === request.method && item.route === request.route);
-      result = await sendPlatform(request, matched);
+      const matched = state.platform.find(item => item.method === request.method && item.route === request.route);
+      result = await sendPlatform(request, matched, controller.signal);
     } else {
-      result = await api('/run', 'POST', {request, attachment: await readAttachment()});
+      result = await api('/run', 'POST', runPayload(request), AbortSignal.any([controller.signal, AbortSignal.timeout(50000)]));
     }
+    controller.signal.throwIfAborted();
     selectResponseTab('body');
     renderResponse(result);
   } catch (error) {
-    showError('request-error', error.message);
-    renderResponse(null, '请求未完成', error.message);
+    if (controller.signal.aborted) {
+      renderResponse(null, '已停止等待', '已发送的操作可能仍会执行，请先确认结果再重试。');
+    } else {
+      const message = error.name === 'TimeoutError' ? '请求超时，请先确认接口执行结果。' : error.message;
+      showError('request-error', message);
+      renderResponse(null, '请求未完成', message);
+    }
   } finally {
-    state.sending = false;
+    state.sending = null;
     syncBusy();
   }
 }
 
 function selectResponseTab(tab) {
   state.responseTab = tab;
+  $('copy-response').textContent = tab === 'body' ? '复制原文' : '复制响应头';
+  $('response-format').hidden = tab !== 'body' || !state.response?.isJson;
   all('[data-response-tab]').forEach(item => {
     const active = item.dataset.responseTab === tab;
     item.setAttribute('aria-pressed', active);
@@ -488,6 +532,25 @@ function offerNextCursor(cursor) {
   $('response-meta').append(next);
 }
 
+function displayBody(formatted) {
+  const response = state.response;
+  let display = response.body;
+  if (formatted) {
+    try {
+      response.pretty ??= formatJson(readJson(response.body));
+      display = response.pretty;
+    } catch {
+      formatted = response.isJson = false;
+      toast('无法安全格式化该响应，已保留原文。');
+    }
+  }
+  response.formatted = formatted;
+  $('response-format').hidden = !response.isJson;
+  $('response-format').textContent = formatted ? '查看原文' : '格式化 JSON';
+  $('response-body').textContent = display || '（空响应体）';
+  $('response-body').scrollTop = 0;
+}
+
 function renderResponse(response = null, title = '等待发送请求', description = '发送后可查看 HTTP 状态、响应体和响应头。') {
   state.response = response;
   $('response-empty').hidden = Boolean(response);
@@ -495,38 +558,33 @@ function renderResponse(response = null, title = '等待发送请求', descripti
   $('copy-response').hidden = !response;
   $('response-meta').replaceChildren();
   if (!response) {
+    $('response-body').replaceChildren();
+    $('response-headers').replaceChildren();
+    $('response-url').textContent = '';
+    showError('response-problem');
     $('response-empty').querySelector('strong').textContent = title;
     $('response-empty').querySelector('p').textContent = description;
     return;
   }
   const {status, reason, body, headers, truncated} = response;
-  const style = status >= 400 ? 'error' : (status >= 300 ? 'warning' : 'ok');
+  let value;
+  if (!truncated && body) {
+    try { value = JSON.parse(body); } catch { /* 保留纯文本。 */ }
+  }
+  response.isJson = value !== undefined;
+  const issue = responseIssue(value, $('target').value, status);
+  const style = status >= 400 || (issue && !issue.partial) ? 'error' : (status >= 300 || issue ? 'warning' : 'ok');
   const tag = element('span', {className: `status-tag status-${style}`, textContent: `${status} ${reason ?? ''}`.trim()});
   $('response-meta').append(tag, element('span', {textContent: `${response.elapsed_ms} ms`}),
     element('span', {textContent: `${response.bytes.toLocaleString()} B`}));
   if (response.bot_id) $('response-meta').append(element('span', {textContent: `机器人 ${response.bot_id}`}));
-  let display = body;
-  try {
-    const value = readJson(body);
-    display = formatJson(value);
-    const containers = [value, value?.data, value?.common, value?.res];
-    const code = containers.flatMap(item => [item?.code, item?.retcode, item?.ret])
-      .map(item => item?.raw ?? (typeof item === 'string' ? item : ''))
-      .find(item => /^-?\d+$/.test(item) && item !== '0');
-    if (code) {
-      const hint = $('target').value === 'qq' && {
-        '11253': '当前机器人未获接口授权',
-        '40064009': '消息已被其他成员撤回',
-        '40064010': '本机器人已撤回该消息',
-        '40184001': '用户与机器人没有好友关系',
-      }[code];
-      const message = hint ? `${code} · ${hint}` : `业务码 ${code}`;
-      $('response-meta').append(element('span', {className: 'status-tag status-warning', textContent: message}));
-    } else if (status === 200) offerNextCursor(value?.next_cursor);
-  } catch { /* 文本响应按原样显示。 */ }
+  if (issue) {
+    $('response-meta').append(element('span', {className: `status-tag status-${style}`, textContent: issue.label}));
+  } else if (status === 200) offerNextCursor(value?.next_cursor);
+  showError('response-problem', issue?.message);
   $('response-url').textContent = response.url;
   $('response-truncated').hidden = !truncated;
-  $('response-body').textContent = display || '（空响应体）';
+  displayBody(response.isJson && response.bytes <= 128 * 1024);
   $('response-headers').replaceChildren(...headers.flatMap(({name, value}) => [element('dt', {textContent: name}), element('dd', {textContent: value})]));
 }
 
@@ -551,6 +609,7 @@ async function saveRequest(event) {
   event.preventDefault();
   if (state.saving) return;
   state.saving = true;
+  syncBusy();
   $('save-confirm').disabled = $('save-copy').disabled = $('cancel-save').disabled = true;
   showError('save-error');
   try {
@@ -588,6 +647,7 @@ async function deletePreset() {
     await api(presetPath(preset.id), 'DELETE');
     state.presets = state.presets.filter(item => item.id !== preset.id);
     openDraft(null);
+    renderCatalog();
     renderQuick();
     toast('接口已删除。');
   } catch (error) {
@@ -620,7 +680,12 @@ async function refreshFramework() {
   const action = $('refresh-framework');
   if (action.disabled) return;
   action.disabled = true;
-  try { state.framework = await api('/framework-routes'); renderCatalog(); }
+  try {
+    state.framework = await api('/framework-routes');
+    state.frameworkReadAt = performance.now();
+    if (state.library === 'framework') renderCatalog();
+    else $('framework-count').textContent = state.framework.length;
+  }
   catch (error) { toast(error.message); }
   finally { action.disabled = false; }
 }
@@ -646,13 +711,18 @@ function syncTarget() {
 }
 
 function bind() {
-  $('search').addEventListener('input', renderCatalog);
+  let searchFrame;
+  $('search').addEventListener('input', () => {
+    cancelAnimationFrame(searchFrame);
+    searchFrame = requestAnimationFrame(renderCatalog);
+  });
   $('limited-only').addEventListener('change', renderCatalog);
   $('refresh-framework').addEventListener('click', refreshFramework);
   all('[data-library]').forEach(item => item.addEventListener('click', () => {
+    if (state.library === item.dataset.library) return;
     state.library = item.dataset.library;
     renderCatalog();
-    if (state.library === 'framework') refreshFramework();
+    if (state.library === 'framework' && performance.now() - state.frameworkReadAt >= 30000) refreshFramework();
   }));
   all('[data-request-tab]').forEach(item => item.addEventListener('click', () => selectRequestTab(item.dataset.requestTab)));
   all('[data-response-tab]').forEach(item => item.addEventListener('click', () => selectResponseTab(item.dataset.responseTab)));
@@ -665,6 +735,12 @@ function bind() {
     if (!state.sending) showError('request-error');
   });
   $('request-form').addEventListener('submit', event => { event.preventDefault(); sendRequest(); });
+  $('stop').addEventListener('click', () => state.sending?.abort());
+  $('request-form').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) sendRequest();
+  });
   $('bot').addEventListener('change', () => {
     updateHost();
     try { sessionStorage.setItem(lastBotKey, $('bot').value); } catch { /* 存储不可用时保留本页选择。 */ }
@@ -705,6 +781,7 @@ function bind() {
   $('save-dialog').addEventListener('cancel', event => { if (state.saving) event.preventDefault(); });
   $('save-form').addEventListener('submit', saveRequest);
   $('copy-response').addEventListener('click', copyResponse);
+  $('response-format').addEventListener('click', () => displayBody(!state.response.formatted));
 }
 
 try {
@@ -718,12 +795,15 @@ try {
 
 try {
   const {catalog, framework, presets, bots, methods, origins} = await api('/boot');
-  Object.assign(state, {catalog, framework, presets, bots, origins});
+  Object.assign(state, {catalog, framework, presets, bots, origins, frameworkReadAt: performance.now()});
+  state.official = catalog.filter(item => !item.target || item.target === 'qq');
+  state.platform = catalog.filter(item => item.target === 'platform');
   for (const method of methods) $('method').add(new Option(method, method));
   let remembered = '';
   try { remembered = sessionStorage.getItem(lastBotKey); } catch { /* 存储不可用时用默认选项。 */ }
   syncBots(bots.some(bot => bot.id === remembered) ? remembered : '');
   bind();
+  renderCatalog();
   openDraft(catalog[0] ?? null);
   renderQuick();
   $('startup').hidden = true;

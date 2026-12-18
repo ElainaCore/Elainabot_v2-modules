@@ -11,7 +11,7 @@ from .panel import PREFIX, Panel
 __module_meta__ = {
     'name': '机器人接口工具',
     'description': '查阅 QQ 机器人 OpenAPI，编辑、测试和保存请求',
-    'version': '1.2.0',
+    'version': '1.3.0',
     'author': 'ElainaBot',
 }
 

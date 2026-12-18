@@ -7,15 +7,76 @@ from time import perf_counter
 import aiohttp
 from aiohttp import web
 
-from web.response import error, json_body, ok
+from web.response import error, ok
 
 from .catalog import CATALOG
 from .extra_catalog import PLATFORM_CATALOG, framework_catalog
-from .request import METHODS, ORIGINS, SENSITIVE_HEADERS, for_storage, normalize, prepare, string
+from .request import FILE_LIMIT, METHODS, ORIGINS, SENSITIVE_HEADERS, for_storage, normalize, prepare, string
 from .store import PresetStore
 
 PREFIX = '/api/ext/bot-api-tool'
 _RESPONSE_LIMIT = 1024 * 1024
+_OFFLOAD_SIZE = 128 * 1024
+
+
+def _parse_request(raw, *, preset=False, attachment=None):
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError('请求配置不是有效的 JSON') from exc
+    if not isinstance(data, dict):
+        raise ValueError('请求配置格式无效')
+    # multipart 的 request 字段直接包含配置，旧版 JSON 请求使用外层对象。
+    if attachment is not None:
+        data = {'request': data, 'attachment': attachment}
+    cfg = normalize(data.get('request'))
+    if preset:
+        return {
+            'name': string(data.get('name', ''), '接口名称', 80, required=True),
+            'quick_label': string(data.get('quick_label', ''), '测试按钮名称', 36),
+            'source_id': string(data.get('source_id', ''), '模板 ID', 500),
+            'request': for_storage(cfg),
+        }
+    attachment = data.get('attachment')
+    if attachment is not None and cfg['body_mode'] != 'multipart':
+        raise ValueError('附带文件时请使用 multipart/form-data 请求体')
+    return cfg, attachment
+
+
+async def _read_part(part, limit, label):
+    data = bytearray()
+    while chunk := await part.read_chunk(64 * 1024):
+        if len(data) + len(chunk) > limit:
+            raise ValueError(f'{label}超过 {limit // (1024 * 1024)} MiB')
+        data.extend(chunk)
+    return data
+
+
+async def _read_request(request, *, preset=False):
+    if not preset and request.content_type == 'multipart/form-data':
+        # 分块读取原始附件，避免在浏览器和服务端同时持有 Base64、JSON 和二进制副本。
+        reader = await request.multipart()
+        raw = attachment = None
+        async for part in reader:
+            if not isinstance(part, aiohttp.BodyPartReader):
+                raise ValueError('请上传一个请求配置和一个附件')
+            if part.name == 'request' and raw is None:
+                raw = await _read_part(part, 20 * 1024 * 1024, '请求配置')
+            elif part.name == 'attachment' and attachment is None:
+                attachment = {
+                    'name': part.filename or '',
+                    'content_type': part.headers.get('Content-Type'),
+                    'content': await _read_part(part, FILE_LIMIT, '附件'),
+                }
+            else:
+                raise ValueError('请求字段重复或无法识别')
+        if raw is None or attachment is None:
+            raise ValueError('缺少请求配置或附件')
+        return await asyncio.to_thread(_parse_request, raw, attachment=attachment)
+    raw = await request.read()
+    if len(raw) >= _OFFLOAD_SIZE:
+        return await asyncio.to_thread(_parse_request, raw, preset=preset)
+    return _parse_request(raw, preset=preset)
 
 
 class Panel:
@@ -84,26 +145,20 @@ class Panel:
 
     async def get_preset(self, request):
         preset = await self.store.get(request.query.get('id', ''))
-        return ok(preset) if preset else error('已保存接口不存在', status=404)
+        if not preset:
+            return error('已保存接口不存在', status=404)
+        return await asyncio.to_thread(ok, preset)
 
     async def save_preset(self, request):
-        data = await json_body(request)
-        if data is None:
-            return error('接口配置格式无效')
         try:
-            preset = {
-                'name': string(data.get('name', ''), '接口名称', 80, required=True),
-                'quick_label': string(data.get('quick_label', ''), '测试按钮名称', 36),
-                'source_id': string(data.get('source_id', ''), '模板 ID', 500),
-                'request': for_storage(normalize(data.get('request'))),
-            }
+            preset = await _read_request(request, preset=True)
         except (ValueError, RecursionError) as exc:
             return error(str(exc))
         preset_id = request.query.get('id', '') if request.method == 'PUT' else None
         saved = await self.store.save(preset, preset_id)
         if saved is None:
             return error('已保存接口不存在', status=404)
-        return ok(saved, status=201 if preset_id is None else 200)
+        return await asyncio.to_thread(ok, saved, status=201 if preset_id is None else 200)
 
     async def delete_preset(self, request):
         if await self.store.delete(request.query.get('id', '')):
@@ -111,16 +166,13 @@ class Panel:
         return error('已保存接口不存在', status=404)
 
     async def run(self, request):
-        data = await json_body(request)
-        if data is None:
-            return error('请求配置格式无效')
-        started = perf_counter()
         try:
-            cfg = normalize(data.get('request'))
+            cfg, attachment = await _read_request(request)
+            started = perf_counter()
             if cfg['target'] != 'qq':
                 return error('请选择 QQ OpenAPI 请求使用机器人服务端转发')
             async with asyncio.timeout(45):
-                url, headers, body, token_call = await prepare(cfg, self.app, data.get('attachment'))
+                url, headers, body, token_call = await prepare(cfg, self.app, attachment)
                 async with self.session.request(cfg['method'], url, headers=headers, data=body, allow_redirects=False) as response:
                     try:
                         raw = await response.content.readexactly(_RESPONSE_LIMIT + 1)
@@ -138,6 +190,8 @@ class Panel:
                         'headers': [{'name': name, 'value': value} for name, value in response.headers.items() if name.lower() not in SENSITIVE_HEADERS],
                         'body': _response_body(raw[:_RESPONSE_LIMIT], response.charset, token_call),
                     }
+                    if len(raw) >= _OFFLOAD_SIZE:
+                        return await asyncio.to_thread(ok, payload)
                     return ok(payload)
         except (ValueError, RecursionError) as exc:
             return error(str(exc))
@@ -159,7 +213,7 @@ def _response_body(raw, charset, token_call):
     try:
         data = json.loads(decoded)
         if isinstance(data, dict):
-            fields = {name: data[name] for name in ('code', 'message', 'expires_in') if name in data}
+            fields = {name: data[name] for name in ('err_code', 'err_msg', 'code', 'message', 'expires_in') if name in data}
             if data.get('access_token'):
                 fields['access_token'] = '••••••••'
             return json.dumps(fields, ensure_ascii=True)

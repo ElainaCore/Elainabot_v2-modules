@@ -1,5 +1,6 @@
 """验证面板请求并构造发往 QQ 机器人的 HTTP 请求。"""
 
+import asyncio
 import base64
 import json
 import re
@@ -194,11 +195,14 @@ def _multipart(raw, attachment, file_field):
         content_type = string(attachment.get('content_type') or 'application/octet-stream', '文件类型', 120)
         if re.search(r'["/\\]', filename) or _CONTROL.search(filename + content_type):
             raise ValueError('文件名或文件类型无效')
-        encoded = string(attachment.get('base64'), '附件内容', 4 * ((FILE_LIMIT + 2) // 3))
-        try:
-            content = base64.b64decode(encoded, validate=True)
-        except ValueError as exc:
-            raise ValueError('附件内容无效') from exc
+        content = attachment.get('content')
+        if not isinstance(content, (bytes, bytearray)):
+            # 兼容旧面板的 JSON + Base64 协议。
+            encoded = string(attachment.get('base64'), '附件内容', 4 * ((FILE_LIMIT + 2) // 3))
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except ValueError as exc:
+                raise ValueError('附件内容无效') from exc
         if len(content) > FILE_LIMIT:
             raise ValueError('附件超过 5 MiB')
         form.add_field(file_field, content, filename=filename, content_type=content_type)
@@ -245,7 +249,7 @@ async def prepare(cfg, app, attachment):
         headers.setdefault('Content-Type', 'application/json')
     elif cfg['body_mode'] == 'multipart':
         headers.popall('Content-Type', None)  # aiohttp 生成含 boundary 的 Content-Type
-        body = _multipart(cfg['body'], attachment, cfg['file_field'])
+        body = await asyncio.to_thread(_multipart, cfg['body'], attachment, cfg['file_field'])
     if token_call:
         values = _json_body(cfg['body'])
         if auth_manager is not None:
@@ -260,6 +264,8 @@ async def prepare(cfg, app, attachment):
             token = await auth_manager.get_token()
         except Exception as exc:
             raise ConnectionError('获取机器人访问凭证失败') from exc
+        if not token:
+            raise ConnectionError('机器人访问凭证为空，请检查机器人连接状态')
         headers['Authorization'] = f'QQBot {token}'
     query.extend((row['name'], row['value']) for row in cfg['query'])
     url = URL(base).with_path(path, encoded=True).with_query(query)

@@ -19,6 +19,7 @@ export function readJson(raw) {
 }
 
 export function formatJson(value, depth = 0) {
+  if (depth > 80) throw new Error('JSON 嵌套过深，请使用原始 JSON。');
   if (value instanceof JsonNumber) return value.raw;
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   const prefix = '  '.repeat(depth + 1);

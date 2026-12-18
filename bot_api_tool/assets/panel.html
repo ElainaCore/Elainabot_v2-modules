@@ -61,7 +61,8 @@
             <div class="request-line">
               <select id="method" aria-label="HTTP 方法"></select>
               <input id="route" class="mono" aria-label="API 路由" placeholder="/v2/groups/{group_openid}/messages" spellcheck="false">
-              <button class="primary send" id="send" type="submit">发送请求</button>
+              <button class="primary send" id="send" type="submit" title="Ctrl / ⌘ + Enter 发送请求">发送请求</button>
+              <button class="danger send" id="stop" type="button" title="停止等待响应，已发送的操作可能仍会执行" hidden>停止等待</button>
             </div>
             <div class="context-line">
               <label>目标 <select id="target" aria-label="请求目标">
@@ -126,7 +127,7 @@
         <section class="panel response" aria-labelledby="response-title">
           <div class="section-heading response-heading">
             <div><h2 id="response-title">响应</h2><div id="response-meta" class="response-meta" aria-live="polite"></div></div>
-            <button id="copy-response" type="button" hidden>复制</button>
+            <button id="copy-response" type="button" hidden>复制原文</button>
           </div>
           <div id="response-empty" class="response-empty" role="status">
             <span aria-hidden="true">&gt;_</span><strong>等待发送请求</strong><p>发送后可查看 HTTP 状态、响应体和响应头。</p>
@@ -135,8 +136,10 @@
             <div class="tabbar" aria-label="查看响应">
               <button type="button" data-response-tab="body" aria-pressed="true" aria-controls="response-body">响应体</button>
               <button type="button" data-response-tab="headers" aria-pressed="false" aria-controls="response-headers">响应头</button>
+              <button type="button" id="response-format" hidden>查看原文</button>
             </div>
             <p id="response-url" class="response-url mono"></p>
+            <p id="response-problem" class="endpoint-note" role="status" hidden></p>
             <p id="response-truncated" class="endpoint-note" hidden>响应超过 1 MiB，显示前 1 MiB。</p>
             <pre id="response-body" class="mono"></pre>
             <dl id="response-headers" hidden></dl>

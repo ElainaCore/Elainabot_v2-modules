@@ -3,6 +3,53 @@ import {formatJson, readJson} from './json-editor.js';
 const previewLimit = 1024 * 1024;
 const options = {credentials: 'same-origin', redirect: 'error', cache: 'no-store'};
 
+function withTimeout(signal) {
+  const timeout = AbortSignal.timeout(25000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+const qqHints = {
+  '11253': '当前机器人未获接口授权',
+  '40011027': '访问凭证已过期',
+  '40064009': '消息已被其他成员撤回',
+  '40064010': '本机器人已撤回该消息',
+  '40184001': '用户与机器人没有好友关系',
+};
+
+export function responseIssue(value, target, status) {
+  const qq = target === 'qq';
+  const containers = qq ? [value] : [value, value?.common, value?.res, value?.data];
+  const fields = qq ? ['err_code'] : ['err_code', 'code', 'retcode', 'ret', 'error_code', 'errcode'];
+  let code, failed = status >= 400, message;
+  for (const row of containers) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    message ||= [row.err_msg, row.message, row.msg, row.errmsg, row.error_description, row.error]
+      .find(text => typeof text === 'string' && text.trim());
+    failed ||= row.success === false || row.ok === false || ['failed', 'error'].includes(row.status)
+      || (typeof row.error === 'string' && !!row.error)
+      || (row.error && typeof row.error === 'object' && !Array.isArray(row.error) && Object.keys(row.error).length > 0);
+    for (const field of fields) {
+      const raw = row[field];
+      if (raw == null || raw === '') continue;
+      const numeric = typeof raw === 'string' || typeof raw === 'number';
+      if (!numeric || !/^-?\d+$/.test(String(raw))) {
+        if (qq) return {label: '响应异常', message: 'err_code 格式无效'};
+        continue;
+      }
+      if (/^0+$/.test(String(raw)) || (field === 'code' && String(raw) === '200')) continue;
+      code ??= String(raw);
+    }
+  }
+  if (code || failed) {
+    const hint = qq && qqHints[code];
+    const detail = [hint, message !== hint && message?.slice(0, 300)].filter(Boolean).join(' · ');
+    return {label: code ? `业务码 ${code}` : '请求失败', message: detail};
+  }
+  const count = value?.fail_openids?.length;
+  if (count) return {label: '部分失败', message: `有 ${count} 个 OpenID 未成功处理，请查看 fail_openids。`, partial: true};
+  return null;
+}
+
 function frameworkUrl(request, template) {
   const route = request.route.replace(/\{([a-zA-Z_]\w*)\}/g, (_match, name) => {
     const value = request.path_params[name]?.trim();
@@ -84,12 +131,12 @@ function localBody(request, headers, attachment) {
   return form;
 }
 
-export async function sendFramework(request, attachment, template) {
+export async function sendFramework(request, attachment, template, signal) {
   const url = frameworkUrl(request, template);
   const headers = new Headers(request.headers.map(({name, value}) => [name, value]));
   const body = localBody(request, headers, attachment);
   const started = performance.now();
-  const response = await fetch(url, {...options, headers, body, method: request.method, signal: AbortSignal.timeout(25000)});
+  const response = await fetch(url, {...options, headers, body, method: request.method, signal: withTimeout(signal)});
   return preview(response, url.href, started);
 }
 
@@ -109,7 +156,7 @@ function fillAppId(container, key, botId) {
   container[key] = container[key] === null ? readJson(botId) : botId;
 }
 
-export async function sendPlatform(request, template) {
+export async function sendPlatform(request, template, signal) {
   if (template?.target !== 'platform' || template.reference_only || request.route !== template.route || request.method !== template.method) {
     throw new Error('请选择目录中已有的开放平台管理接口。');
   }
@@ -132,10 +179,11 @@ export async function sendPlatform(request, template) {
     if (!['1', '2'].includes(payload.target_status?.raw)) throw new Error('处理状态仅支持数值 1（已处理）或 2（暂不处理）。');
   }
   const started = performance.now();
-  const transport = {...options, method: 'POST', headers: {'Content-Type': 'application/json'}, signal: AbortSignal.timeout(25000)};
+  const transport = {...options, method: 'POST', headers: {'Content-Type': 'application/json'}, signal: withTimeout(signal)};
   const session = await fetch('/api/openapi/v2/status', {...transport, body: '{}'});
   if (!session.ok) return preview(session, '/api/openapi/v2/status', started);
   const status = await session.json();
+  signal?.throwIfAborted();
   if (!status.ready) throw new Error('请先在管理后台「开放平台」扫码登录并选择已授权的开发者主体。');
   for (const field of ['developer_id', 'receiver', 'operator']) {
     if (payload[field] === '' && status.developer_id) payload[field] = status.developer_id;
@@ -145,9 +193,10 @@ export async function sendPlatform(request, template) {
     const target = id ? `机器人 AppID ${id.raw ?? id}` : `开发者主体 ${status.developer_id || '（当前登录）'}`;
     if (!window.confirm(`确认对${target}执行「${template.name}」？`)) throw new Error('已取消操作。');
   }
+  signal?.throwIfAborted();
   const parameters = JSON.stringify({method: request.method, path: request.route, params: query});
   const body = `${parameters.slice(0, -1)},"payload":${formatJson(payload)}}`;
   const sent = performance.now();
-  const response = await fetch('/api/openapi/v2/proxy', {...transport, body, signal: AbortSignal.timeout(25000)});
+  const response = await fetch('/api/openapi/v2/proxy', {...transport, body, signal: withTimeout(signal)});
   return preview(response, `${request.route}（开放平台转发）`, sent);
 }
