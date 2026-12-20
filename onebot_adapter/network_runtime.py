@@ -88,15 +88,18 @@ class OneBotNetworkRuntime:
             self.log.info(f'HTTP 上报已启动: {len(webhook_entries)} 个目标')
 
     async def stop(self) -> None:
-        if self.ws_server is not None:
-            await self.ws_server.stop()
-            self.ws_server = None
+        # 先摘除入口，避免等待慢连接时还有新请求进入。
         if self.http_server is not None:
             self.http_server.detach()
             self.http_server = None
-        if self.http_webhook is not None:
-            await self.http_webhook.stop()
-            self.http_webhook = None
+        ws, self.ws_server = self.ws_server, None
+        webhook, self.http_webhook = self.http_webhook, None
+        try:
+            if ws is not None:
+                await ws.stop()
+        finally:
+            if webhook is not None:
+                await webhook.stop()
 
     def status(self) -> dict[str, Any]:
         ws_status = self.ws_server.status() if self.ws_server else {'forward': {}, 'reverse': {}}

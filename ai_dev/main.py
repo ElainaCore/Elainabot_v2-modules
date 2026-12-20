@@ -21,7 +21,7 @@ __module_meta__ = {
     "name": "AI 开发助手",
     "author": "冷曦",
     "description": "AI 开发工作台、框架插件开发和外部 AI 接入",
-    "version": "2.1.4",
+    "version": "2.1.5",
     "github": "https://github.com/ElainaCore/Elainabot_v2-modules",
 }
 

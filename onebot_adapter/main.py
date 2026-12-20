@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 __module_meta__ = {
     'name': 'OneBot 适配器',
     'description': 'OneBot 11 协议适配器, 将消息/事件推送到外部机器人框架',
-    'version': '2.0.0',
+    'version': '2.0.1',
     'author': 'Elaina',
 }
 
@@ -53,14 +53,20 @@ async def setup(ctx: ModuleContext) -> None:
     """模块启用入口"""
     global _adapter
     _adapter = OneBotAdapter(ctx)
-    await _adapter.start()
-    web_panel.register(_adapter)
+    try:
+        await _adapter.start()
+        web_panel.register(_adapter)
+    except BaseException:
+        await teardown()
+        raise
 
 
 async def teardown() -> None:
     """模块禁用/框架停止入口"""
     global _adapter
-    web_panel.unregister()
-    if _adapter:
-        await _adapter.stop()
-        _adapter = None
+    adapter, _adapter = _adapter, None
+    try:
+        web_panel.unregister()
+    finally:
+        if adapter:
+            await adapter.stop()

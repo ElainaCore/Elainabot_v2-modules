@@ -12,13 +12,15 @@ import json
 from aiohttp import web
 
 # 与 ws_server 相同的查表热更新机制 (aiohttp 路由注册后无法移除)
+# 框架重载模块会重新导入本文件；已冻结的应用仍使用首次注册的处理器。
+_ROUTES_KEY = 'elaina.onebot.http.routes'
 _ROUTE_TABLE: dict[str, OneBotHTTPServer | None] = {}
 
 
 class OneBotHTTPServer:
     """OneBot 11 HTTP API 处理器 (正向 HTTP)"""
 
-    __slots__ = ('_entries', '_on_action', '_log', '_debug')
+    __slots__ = ('_entries', '_on_action', '_log', '_debug', '_routes')
 
     def __init__(self, *, entries, on_action, log, debug=False):
         # [{'name': str, 'path': str, 'token': str, 'appid': str, 'enable': bool}]
@@ -26,20 +28,22 @@ class OneBotHTTPServer:
         self._on_action = on_action
         self._log = log
         self._debug = debug
+        self._routes = _ROUTE_TABLE
 
     def attach(self, app: web.Application) -> list[str]:
         """将 HTTP API 路由挂载到已有的 aiohttp Application, 返回成功挂载的路径列表"""
+        self._routes = app.get(_ROUTES_KEY, {}) if app.frozen else app.setdefault(_ROUTES_KEY, {})
         mounted = []
         for entry in self._entries:
             path = entry['path']
-            if path in _ROUTE_TABLE:
-                _ROUTE_TABLE[path] = self
+            if path in self._routes:
+                self._routes[path] = self
                 mounted.append(path)
                 continue
             try:
                 app.router.add_route('*', path, _make_http_route_handler(path, ''))
                 app.router.add_route('*', path.rstrip('/') + '/{action}', _make_http_route_handler(path, 'action'))
-                _ROUTE_TABLE[path] = self
+                self._routes[path] = self
                 mounted.append(path)
                 self._log.info(f'正向 HTTP 路由已挂载: {path}')
             except (RuntimeError, ValueError):
@@ -48,9 +52,9 @@ class OneBotHTTPServer:
 
     def detach(self):
         """从路由表摘除本实例"""
-        for path, srv in list(_ROUTE_TABLE.items()):
+        for path, srv in list(self._routes.items()):
             if srv is self:
-                _ROUTE_TABLE[path] = None
+                self._routes[path] = None
 
     def entry_for(self, path: str) -> dict | None:
         for entry in self._entries:
@@ -62,7 +66,7 @@ class OneBotHTTPServer:
         """返回各连接的运行状态 (供面板展示)"""
         result = {}
         for entry in self._entries:
-            mounted = _ROUTE_TABLE.get(entry['path']) is self
+            mounted = self._routes.get(entry['path']) is self
             result[entry['name']] = {
                 'mounted': mounted,
                 'error': '' if mounted else '路径未挂载 (需重启框架生效)',
@@ -129,7 +133,7 @@ def _make_http_route_handler(path: str, mode: str):
     """生成查表分发的路由 handler (支持配置热更新)"""
 
     async def handler(request: web.Request):
-        server = _ROUTE_TABLE.get(path)
+        server = request.app.get(_ROUTES_KEY, _ROUTE_TABLE).get(path)
         if server is None:
             return web.Response(status=404, text='Not Found')
         entry = server.entry_for(path)

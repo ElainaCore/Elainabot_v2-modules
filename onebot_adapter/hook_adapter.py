@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Coroutine
+from copy import copy
 from typing import TYPE_CHECKING, Any
+
+from modules.onebot_adapter.lib.task_group import BoundedTasks
 
 if TYPE_CHECKING:
     from core.application import Application
@@ -31,51 +33,46 @@ class HookAdapter:
         self._log = log
         self._bm = None  # Application
         self._original_on_event = None
+        self._patched = None
+        self._tasks: BoundedTasks
+
+    @staticmethod
+    def _replace(bm, previous, replacement):
+        # 启动时注册表可能尚未构造。热启停时只替换仍指向本回调的入口。
+        registry = getattr(bm, '_bot_registry', None)
+        targets = [bm, registry, getattr(registry, 'webhook', None)]
+        targets.extend(getattr(bot, 'ws_client', None) for bot in bm._bots.values())
+        for target in targets:
+            if getattr(target, '_on_event', None) == previous:
+                target._on_event = replacement
 
     def install(self, bm: Application) -> None:
-        """安装 on_raw_event hook 触发点
+        from core.module.hook import get_hook_manager
 
-        通过运行时 patch Application._on_event, 在原始事件分派前
-        触发 on_raw_event hook。
-        """
-        try:
-            from core.module.hook import get_hook_manager
+        if self._bm is not None:
+            return
+        hooks = get_hook_manager()
+        self._bm = bm
+        original = self._original_on_event = bm._on_event
+        tasks = self._tasks = BoundedTasks(128)
 
-            hooks = get_hook_manager()
-            self._bm = bm
-            self._original_on_event = bm._on_event
+        async def patched_on_event(event):
+            bot = bm._bots.get(event.appid)
+            if bot and hooks.has('on_raw_event'):
+                # 主分发完成后会释放 event.raw，异步转换须持有独立的事件壳。
+                await tasks.submit(hooks.emit, 'on_raw_event', copy(event), bot)
+            await original(event)
 
-            original = self._original_on_event  # 闭包捕获
+        self._patched = patched_on_event
+        self._replace(bm, original, patched_on_event)
+        self._log.info('on_raw_event hook 已安装')
 
-            async def patched_on_event(event):
-                bot = bm._bots.get(event.appid)
-                if bot and hooks.has('on_raw_event'):
-                    asyncio.create_task(hooks.emit('on_raw_event', event, bot))
-                await original(event)
-
-            setattr(bm, '_on_event', patched_on_event)
-
-            # 同步更新已有 WS 客户端的回调引用
-            for bot_inst in bm._bots.values():
-                if hasattr(bot_inst, 'ws_client') and bot_inst.ws_client:
-                    bot_inst.ws_client._on_event = patched_on_event
-
-            self._log.info('on_raw_event hook 已安装')
-        except Exception as e:
-            self._log.warning(f'安装事件 hook 失败: {e}')
-
-    def uninstall(self) -> None:
-        """还原 _on_event 到原始方法"""
-        if self._original_on_event is None or self._bm is None:
+    async def uninstall(self) -> None:
+        if self._bm is None:
             return
         try:
-            setattr(self._bm, '_on_event', self._original_on_event)
-            for bot_inst in self._bm._bots.values():
-                if hasattr(bot_inst, 'ws_client') and bot_inst.ws_client:
-                    bot_inst.ws_client._on_event = self._original_on_event
-            self._log.info('on_raw_event hook 已卸载')
-        except Exception as e:
-            self._log.warning(f'卸载事件 hook 失败: {e}')
+            self._replace(self._bm, self._patched, self._original_on_event)
         finally:
-            self._bm = None
-            self._original_on_event = None
+            self._bm = self._patched = self._original_on_event = None
+            await self._tasks.close()
+        self._log.info('on_raw_event hook 已卸载')

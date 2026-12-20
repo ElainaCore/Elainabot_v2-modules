@@ -82,10 +82,14 @@ class OneBotAdapter:
         await self._start_network()
 
     async def stop(self) -> None:
-        self._hook_adapter.uninstall()
-        await self._stop_network()
-        if self.id_mapper is not None:
-            await self.id_mapper.close()
+        try:
+            await self._hook_adapter.uninstall()
+        finally:
+            try:
+                await self._stop_network()
+            finally:
+                if self.id_mapper is not None:
+                    await self.id_mapper.close()
         self.log.info('OneBot 适配器已停止')
 
     async def apply_config(self, raw_config: dict) -> None:

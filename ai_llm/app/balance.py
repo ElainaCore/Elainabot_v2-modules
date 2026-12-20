@@ -5,14 +5,17 @@ import asyncio
 import hashlib
 import math
 import time
+from weakref import WeakValueDictionary
 
 import aiohttp
+
+from core.base.cache import ExpiringCache
 
 
 class BalanceReader:
     def __init__(self):
-        self._cache = {}
-        self._locks = {}
+        self._cache = ExpiringCache(200, unit_bytes=1024, adaptive=True)
+        self._locks = WeakValueDictionary()
         self._limit = asyncio.Semaphore(4)
 
     async def read(self, provider: dict, *, refresh: bool = False) -> dict:
@@ -27,16 +30,12 @@ class BalanceReader:
         key = hashlib.sha256((base + '\0' + provider['api_key']).encode()).hexdigest()
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            cached = self._cache.get(key)
-            if cached and not refresh and time.monotonic() < cached[0]:
-                return dict(cached[1])
+            cached = None if refresh else self._cache.get(key)
+            if cached is not None:
+                return dict(cached)
             async with self._limit:
                 result = await self._fetch(base, provider['api_key'])
-            self._cache[key] = (time.monotonic() + (300 if result.get('available') else 3600), result)
-            if len(self._cache) > 200:
-                oldest = next(iter(self._cache))
-                self._cache.pop(oldest, None)
-                self._locks.pop(oldest, None)
+            self._cache.put(key, result, 300 if result.get('available') else 3600)
             return dict(result)
 
     async def _fetch(self, base: str, api_key: str) -> dict:

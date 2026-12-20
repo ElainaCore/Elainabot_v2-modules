@@ -165,6 +165,7 @@ class _JsonProcess:
         self._stderr_task: asyncio.Task[None] | None = None
         self._pending: dict[str, asyncio.Future] = {}
         self._active_events: dict[str, Any] = {}
+        self._requests: set[asyncio.Task] = set()
         self._write_lock = asyncio.Lock()
         self._ready: asyncio.Future | None = None
         self.handlers: list[dict[str, Any]] = []
@@ -192,7 +193,7 @@ class _JsonProcess:
         self._stderr_task = asyncio.create_task(self._read_stderr())
         try:
             await asyncio.wait_for(self._ready, timeout=15)
-        except Exception:
+        except BaseException:
             await self.stop()
             raise
         if not self.handlers and not self.interceptors and not any(self.lifecycle.values()):
@@ -221,7 +222,13 @@ class _JsonProcess:
                 elif kind in ('response', 'event_result'):
                     self._resolve(msg)
                 elif kind == 'request':
-                    asyncio.create_task(self._handle_request(msg))
+                    # 读取循环也要处理 RPC 返回值，不能在这里等请求槽位。
+                    if len(self._requests) >= 128:
+                        await self.send({'type': 'response', 'id': msg.get('id'), 'ok': False, 'error': 'SDK 请求繁忙'})
+                        continue
+                    task = asyncio.create_task(self._handle_request(msg))
+                    self._requests.add(task)
+                    task.add_done_callback(self._request_done)
                 elif kind == 'log':
                     log.info('[%s] %s', self.plugin_dir.name, str(msg.get('message', '')))
         except asyncio.CancelledError:
@@ -234,11 +241,18 @@ class _JsonProcess:
                 if not future.done():
                     future.set_exception(error)
             self._pending.clear()
+            for task in self._requests:
+                task.cancel()
 
     async def _read_stderr(self):
         assert self.process is not None and self.process.stderr is not None
         async for line in self.process.stderr:
             log.info('[%s] %s', self.plugin_dir.name, line.decode('utf-8', 'replace').rstrip())
+
+    def _request_done(self, task):
+        self._requests.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            log.warning('SDK 请求处理失败 [%s]: %s', self.plugin_name, error)
 
     async def _handle_request(self, msg):
         request_id = str(msg.get('id') or '')
@@ -268,8 +282,8 @@ class _JsonProcess:
         request_id = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
-        await self.send({'type': 'request', 'id': request_id, 'method': method, 'params': params})
         try:
+            await self.send({'type': 'request', 'id': request_id, 'method': method, 'params': params})
             return await asyncio.wait_for(future, timeout=timeout)
         finally:
             self._pending.pop(request_id, None)
@@ -279,16 +293,16 @@ class _JsonProcess:
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
         self._active_events[request_id] = event
-        await self.send(
-            {
-                'type': 'event',
-                'id': request_id,
-                'handler': handler_id,
-                'event': _event_payload(event),
-                'match': _match_payload(match),
-            }
-        )
         try:
+            await self.send(
+                {
+                    'type': 'event',
+                    'id': request_id,
+                    'handler': handler_id,
+                    'event': _event_payload(event),
+                    'match': _match_payload(match),
+                }
+            )
             return await asyncio.wait_for(future, timeout=300)
         finally:
             self._pending.pop(request_id, None)
@@ -299,15 +313,15 @@ class _JsonProcess:
         future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
         self._active_events[request_id] = event
-        await self.send(
-            {
-                'type': 'interceptor',
-                'id': request_id,
-                'interceptor': interceptor_id,
-                'event': _event_payload(event),
-            }
-        )
         try:
+            await self.send(
+                {
+                    'type': 'interceptor',
+                    'id': request_id,
+                    'interceptor': interceptor_id,
+                    'event': _event_payload(event),
+                }
+            )
             return await asyncio.wait_for(future, timeout=300)
         finally:
             self._pending.pop(request_id, None)
@@ -317,19 +331,28 @@ class _JsonProcess:
         if self._stopping:
             return
         self._stopping = True
-        if self.process is None:
+        process = self.process
+        if process is None:
             return
-        with contextlib.suppress(Exception):
-            await self.send({'type': 'shutdown'})
         try:
-            await asyncio.wait_for(self.process.wait(), timeout=3)
+            # 预留框架卸载期限内的时间给强制退出和管道回收。
+            async with asyncio.timeout(2):
+                with contextlib.suppress(Exception):
+                    await self.send({'type': 'shutdown'})
+                await process.wait()
         except TimeoutError:
-            self.process.kill()
-            await self.process.wait()
-        for task in (self._reader_task, self._stderr_task):
-            if task and not task.done():
+            pass
+        finally:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+            tasks = [t for t in (self._reader_task, self._stderr_task, *self._requests)
+                     if t is not None and t is not asyncio.current_task()]
+            for task in tasks:
                 task.cancel()
-        self.process = None
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._reader_task = self._stderr_task = self.process = None
 
 
 class SdkToolRuntime:
@@ -343,7 +366,7 @@ class SdkToolRuntime:
         self.adapters = AdapterRegistry([NodeAdapter(Path(__file__).parent)])
         self._watch_task = None
         self._attach_task = None
-        self._mtimes: dict[str, int] = {}
+        self._mtimes: dict[str, dict[str, int]] = {}
 
     async def start(self):
         self._attach_task = asyncio.create_task(self._wait_for_plugin_manager())
@@ -399,29 +422,32 @@ class SdkToolRuntime:
                 plugin_ctx=plugin_ctx,
             )
             await process.start()
-            if name in self.plugin_manager.plugins:
-                raise ValueError(f'插件名冲突: {name}')
             meta = dict(process.meta)
             meta.update(manifest.get('meta') or {})
             for key in ('name', 'version', 'description', 'author', 'github', 'homepage', 'license'):
                 if key in manifest and key not in meta:
                     meta[key] = manifest[key]
+            snapshot = await asyncio.to_thread(self._snapshot_plugin, plugin_dir)
+            if name in self.plugin_manager.plugins:
+                raise ValueError(f'插件名冲突: {name}')
             plugin_info = self._register_plugin(name, plugin_dir, process, plugin_ctx, meta)
             plugin_info.ctx = plugin_ctx
             self.processes[name] = process
             self.plugin_dirs[name] = plugin_dir
             self.plugin_adapters[name] = adapter
-            self._snapshot_plugin(name, plugin_dir)
+            self._mtimes[name] = snapshot
             log.info(
                 'SDK 插件已加载: %s (%d handlers, %d interceptors)',
                 name,
                 len(process.handlers),
                 len(process.interceptors),
             )
-        except Exception as error:
+        except BaseException as error:
             if process is not None and process not in self.processes.values():
                 with contextlib.suppress(Exception):
                     await process.stop()
+            if not isinstance(error, Exception):
+                raise
             log.error('JS 插件加载失败 [%s]: %s', plugin_dir.name, error)
 
     async def _reload_plugin(self, name):
@@ -451,8 +477,9 @@ class SdkToolRuntime:
         plugin = self.plugin_manager._plugins.pop(name, None)
         self.plugin_dirs.pop(name, None)
         self.plugin_adapters.pop(name, None)
+        self._mtimes.pop(name, None)
         if plugin is not None:
-            for callback, is_coro in plugin.on_unload_funcs:
+            for callback, is_coro, *_ in plugin.on_unload_funcs:
                 with contextlib.suppress(Exception):
                     result = callback()
                     if is_coro or isawaitable(result):
@@ -501,36 +528,29 @@ class SdkToolRuntime:
                 'priority': int(raw.get('priority', 100)),
                 '_file': interceptor_id,
             })
-        plugin.on_unload_funcs = [(process.stop, True)]
+        plugin.on_unload_funcs = [(process.stop, True, '')]
         self.plugin_manager._plugins[name] = plugin
         self.plugin_manager._rebuild_handler_list()
         return plugin
 
-    def _snapshot_plugin(self, name, plugin_dir):
-        prefix = str(plugin_dir)
-        for key in [item for item in self._mtimes if item.startswith(prefix)]:
-            self._mtimes.pop(key, None)
+    def _snapshot_plugin(self, plugin_dir):
+        suffixes = self.adapters.source_suffixes()
+        current = {}
         for path in plugin_dir.rglob('*'):
-            if self._is_source_file(path):
-                with contextlib.suppress(OSError):
-                    self._mtimes[str(path)] = path.stat().st_mtime_ns
-
-    def _is_source_file(self, path):
-        return path.is_file() and (path.name == 'elaina-plugin.json' or path.suffix in self.adapters.source_suffixes())
+            if path.name != 'elaina-plugin.json' and path.suffix not in suffixes:
+                continue
+            with contextlib.suppress(OSError):
+                if path.is_file():
+                    current[str(path)] = path.stat().st_mtime_ns
+        return current
 
     async def _watch_loop(self):
         while True:
             await asyncio.sleep(2)
             for name, plugin_dir in list(self.plugin_dirs.items()):
-                changed = False
-                current = {}
-                for path in plugin_dir.rglob('*'):
-                    if self._is_source_file(path):
-                        with contextlib.suppress(OSError):
-                            current[str(path)] = path.stat().st_mtime_ns
-                keys = {key for key in self._mtimes if key.startswith(str(plugin_dir))}
-                changed = any(self._mtimes.get(key) != value for key, value in current.items()) or keys != set(current)
-                if changed:
+                previous = self._mtimes.get(name)
+                current = await asyncio.to_thread(self._snapshot_plugin, plugin_dir)
+                if previous is not None and self._mtimes.get(name) is previous and previous != current:
                     await self._reload_plugin(name)
 
     async def _handle_api(self, process, method, params):

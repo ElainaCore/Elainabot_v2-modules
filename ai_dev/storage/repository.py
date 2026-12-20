@@ -183,7 +183,7 @@ class AIStore:
         with contextlib.suppress(Exception):
             if os.path.isfile(self._events_file):
                 with open(self._events_file, encoding="utf-8") as f:
-                    lines = f.readlines()[-_MAX_EVENTS:]
+                    lines = deque(f, maxlen=_MAX_EVENTS)
                 for line in lines:
                     line = line.strip()
                     if line:

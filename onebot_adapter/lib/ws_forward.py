@@ -10,6 +10,8 @@ from aiohttp import web
 from modules.onebot_adapter.lib.ws_protocol import WSConnection, WSConnectionHub
 
 # aiohttp 路由注册后无法移除。路由处理器通过表查找当前 facade，支持配置热更新。
+# 框架重载模块会重新导入本文件；已冻结的应用仍使用首次注册的处理器。
+_ROUTES_KEY = 'elaina.onebot.ws.routes'
 ROUTE_TABLE: dict[str, Any | None] = {}
 
 
@@ -18,6 +20,7 @@ class ForwardWebSocketServer:
 
     def __init__(self, *, owner: Any, entries: list[dict], connections: WSConnectionHub, log: Any) -> None:
         self.owner = owner
+        self._routes = ROUTE_TABLE
         self.entries = entries
         self.connections = connections
         self.log = log
@@ -25,13 +28,14 @@ class ForwardWebSocketServer:
         self.standalone_status: dict[str, dict] = {}
 
     def attach(self, app: web.Application) -> list[str]:
+        self._routes = app.get(_ROUTES_KEY, {}) if app.frozen else app.setdefault(_ROUTES_KEY, {})
         mounted = []
         for entry in self.entries:
             if int(entry.get('port', 0) or 0) > 0:
                 continue
             path = entry['path']
-            if path in ROUTE_TABLE:
-                ROUTE_TABLE[path] = self.owner
+            if path in self._routes:
+                self._routes[path] = self.owner
                 mounted.append(path)
                 continue
             try:
@@ -39,7 +43,7 @@ class ForwardWebSocketServer:
                     install_wildcard_middleware(app)
                 else:
                     app.router.add_get(path, make_ws_route_handler(path))
-                ROUTE_TABLE[path] = self.owner
+                self._routes[path] = self.owner
                 mounted.append(path)
                 suffix = ' (不校验路径)' if path == '/' else ''
                 self.log.info(f'正向 WS 路由已挂载: {path}{suffix}')
@@ -77,9 +81,9 @@ class ForwardWebSocketServer:
         return handler
 
     def detach(self) -> None:
-        for path, server in list(ROUTE_TABLE.items()):
+        for path, server in list(self._routes.items()):
             if server is self.owner:
-                ROUTE_TABLE[path] = None
+                self._routes[path] = None
 
     def entry_for(self, path: str) -> dict | None:
         return next((entry for entry in self.entries if entry['path'] == path), None)
@@ -96,7 +100,7 @@ class ForwardWebSocketServer:
                     'error': state['error'] if not state['listening'] else '',
                 }
                 continue
-            mounted = ROUTE_TABLE.get(entry['path']) is self.owner
+            mounted = self._routes.get(entry['path']) is self.owner
             result[entry['name']] = {
                 'mounted': mounted,
                 'clients': client_count,
@@ -120,12 +124,11 @@ class ForwardWebSocketServer:
         connection = WSConnection(ws, remote=str(request.remote), appid=appid, self_qq=self_qq)
         self.connections.add(connection)
         self.log.info(f'正向 WS 客户端已连接: {request.remote} (当前 {len(self.connections.clients)} 个)')
-        await connection.send_str(self.connections.lifecycle_json(self_qq))
-
         try:
+            await connection.send_str(self.connections.lifecycle_json(self_qq))
             async for message in ws:
                 if message.type == web.WSMsgType.TEXT:
-                    self.connections.dispatch_message(connection, message.data)
+                    await self.connections.dispatch_message(connection, message.data)
                 elif message.type == web.WSMsgType.ERROR:
                     self.log.warning(f'正向 WS 错误: {ws.exception()}')
         except Exception as exc:
@@ -151,7 +154,7 @@ async def wildcard_ws_middleware(request: web.Request, handler):
         and 'websocket' in request.headers.get('Upgrade', '').lower()
         and getattr(request.match_info, 'http_exception', None) is not None
     ):
-        server = ROUTE_TABLE.get('/')
+        server = request.app.get(_ROUTES_KEY, ROUTE_TABLE).get('/')
         if server is not None:
             entry = server._forward_entry_for('/')
             if entry is not None and entry.get('enable', True):
@@ -166,7 +169,7 @@ def install_wildcard_middleware(app: web.Application) -> None:
 
 def make_ws_route_handler(path: str):
     async def handler(request: web.Request):
-        server = ROUTE_TABLE.get(path)
+        server = request.app.get(_ROUTES_KEY, ROUTE_TABLE).get(path)
         if server is None:
             return web.Response(status=404, text='Not Found')
         entry = server._forward_entry_for(path)

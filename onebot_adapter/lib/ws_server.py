@@ -132,9 +132,14 @@ class OneBotWSServer:
         self._connections.start_heartbeat()
 
     async def stop(self) -> None:
-        await self._reverse.stop()
-        await self._connections.stop()
-        await self._forward.stop()
+        self._forward.detach()
+        try:
+            await self._reverse.stop()
+        finally:
+            try:
+                await self._connections.stop()
+            finally:
+                await self._forward.stop()
 
     async def broadcast(self, event: dict, appid: str = '') -> None:
         await self._connections.broadcast(event, appid)
@@ -148,8 +153,8 @@ class OneBotWSServer:
     async def handle_forward_ws(self, request: web.Request, entry: dict):
         return await self._forward.handle(request, entry)
 
-    def _dispatch_message(self, ws: _WSWrapper, raw: str) -> None:
-        self._connections.dispatch_message(ws, raw)
+    async def _dispatch_message(self, ws: _WSWrapper, raw: str) -> None:
+        await self._connections.dispatch_message(ws, raw)
 
     async def _handle_message(self, ws: _WSWrapper, raw: str) -> None:
         await self._connections.handle_message(ws, raw)

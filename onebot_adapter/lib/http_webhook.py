@@ -16,6 +16,7 @@ import hmac
 import json
 
 import aiohttp
+from modules.onebot_adapter.lib.task_group import BoundedTasks
 
 
 class OneBotHTTPWebhook:
@@ -31,42 +32,39 @@ class OneBotHTTPWebhook:
         self._debug = debug
         self._session: aiohttp.ClientSession | None = None
         self._status: dict[str, dict] = {}  # name -> {ok: bool, error: str}
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks = BoundedTasks(64)
 
     @property
     def has_targets(self) -> bool:
         return bool(self._entries)
 
     async def start(self):
-        if self._entries:
+        if self._entries and self._session is None:
+            self._tasks = BoundedTasks(64)
             self._session = aiohttp.ClientSession()
             for entry in self._entries:
                 self._log.info(f'HTTP 上报目标已注册: {entry["url"]} (appid={entry.get("appid", "") or "全部"})')
 
     async def stop(self):
-        for t in list(self._tasks):
-            t.cancel()
-        if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
-            self._tasks.clear()
-        if self._session:
-            await self._session.close()
-            self._session = None
+        session, self._session = self._session, None
+        try:
+            await self._tasks.close()
+        finally:
+            if session is not None:
+                await session.close()
 
     def status(self) -> dict:
         """返回各上报目标的运行状态 (供面板展示)"""
         return {e['name']: self._status.get(e['name'], {'ok': None, 'error': ''}) for e in self._entries}
 
-    def push(self, event: dict, appid: str = ''):
-        """异步推送事件到所有匹配的上报目标 (不阻塞调用方)"""
+    async def push(self, event: dict, appid: str = ''):
+        """异步推送事件到所有匹配的上报目标 (达到并发上限时等待空位)"""
         if not self._session:
             return
         for entry in self._entries:
             if entry.get('appid') and appid and entry['appid'] != appid:
                 continue
-            task = asyncio.create_task(self._post(entry, event, appid))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            await self._tasks.submit(self._post, entry, event, appid)
 
     async def _post(self, entry: dict, event: dict, appid: str = ''):
         session = self._session

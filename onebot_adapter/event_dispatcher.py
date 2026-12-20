@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from itertools import islice
 from typing import Any
+from weakref import WeakValueDictionary
 
+from core.base.cache import ExpiringCache
 from modules.onebot_adapter.action_context import ActionContext
 from modules.onebot_adapter.lib.event_converter import convert_lifecycle_event, convert_message_event
 
@@ -20,12 +23,19 @@ class GroupNameResolver:
         self,
         log: Any,
         *,
-        cache: dict[tuple[str, str], tuple[float, str]] | None = None,
+        cache: dict[tuple[str, str], tuple[float, str]] | ExpiringCache | None = None,
         locks: dict[tuple[str, str], asyncio.Lock] | None = None,
     ) -> None:
         self.log = log
-        self.cache = cache if cache is not None else {}
-        self.locks = locks if locks is not None else {}
+        self.cache = cache if cache is not None else ExpiringCache(4096, adaptive=True)
+        self.locks = locks if locks is not None else WeakValueDictionary()
+
+    def _lookup(self, key):
+        if isinstance(self.cache, ExpiringCache):
+            return self.cache.get(key)
+        # 保留调用方注入旧版字典时的元组格式。
+        cached = self.cache.get(key)
+        return cached[1] if cached and cached[0] > time.monotonic() else None
 
     async def resolve(self, event: Any, bot: Any) -> str:
         group_id = str(event.group_id or '')
@@ -33,21 +43,26 @@ class GroupNameResolver:
             return ''
 
         cache_key = (str(event.appid or ''), group_id)
-        now = time.monotonic()
-        cached = self.cache.get(cache_key)
-        if cached and cached[0] > now:
-            return cached[1]
+        cached = self._lookup(cache_key)
+        if cached is not None:
+            return cached
 
         lock = self.locks.setdefault(cache_key, asyncio.Lock())
         async with lock:
-            now = time.monotonic()
-            cached = self.cache.get(cache_key)
-            if cached and cached[0] > now:
-                return cached[1]
-
+            cached = self._lookup(cache_key)
+            if cached is not None:
+                return cached
             group_name = await self._load_group_name(bot, group_id)
             ttl = self.CACHE_TTL if group_name else self.EMPTY_CACHE_TTL
-            self.cache[cache_key] = (now + ttl, group_name)
+            if isinstance(self.cache, ExpiringCache):
+                self.cache.put(cache_key, group_name, ttl)
+                return group_name
+            self.cache.pop(cache_key, None)
+            if len(self.cache) >= 4096:
+                # 一次淘汰一批旧键，避免字典频繁从头扫描。
+                for key in tuple(islice(self.cache, 256)):
+                    del self.cache[key]
+            self.cache[cache_key] = (time.monotonic() + ttl, group_name)
             return group_name
 
     async def _load_group_name(self, bot: Any, group_id: str) -> str:
@@ -121,7 +136,7 @@ class OneBotEventDispatcher:
             if has_ws:
                 await ws_server.broadcast(converted, appid=appid)
             if has_webhook:
-                http_webhook.push(converted, appid=appid)
+                await http_webhook.push(converted, appid=appid)
         return converted
 
     def _update_services(self, appid: str, bot: Any) -> None:

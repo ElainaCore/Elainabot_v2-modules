@@ -3,7 +3,7 @@
 __module_meta__ = {
     'name': 'SDK工具',
     'description': '以模块方式兼容多种 SDK 插件',
-    'version': '0.2.0',
+    'version': '0.2.1',
     'author': 'ElainaBot',
 }
 

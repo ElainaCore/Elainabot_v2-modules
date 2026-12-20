@@ -74,7 +74,7 @@ class ReverseWebSocketClient:
 
                     async for message in ws:
                         if message.type == aiohttp.WSMsgType.TEXT:
-                            self.connections.dispatch_message(connection, message.data)
+                            await self.connections.dispatch_message(connection, message.data)
                         elif message.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                             break
                     self.connection_status[name] = {'connected': False, 'error': '连接断开'}

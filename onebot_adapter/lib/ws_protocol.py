@@ -13,6 +13,8 @@ import re
 import time
 from typing import Any
 
+from modules.onebot_adapter.lib.task_group import BoundedTasks
+
 _B64_RE = re.compile(r'(base64://|"base64://|data:image[^,]*,)[A-Za-z0-9+/=]{64,}')
 
 
@@ -34,7 +36,8 @@ class WSConnection:
         self.self_qq = self_qq
 
     async def send_str(self, data: str) -> None:
-        await self._ws.send_str(data)
+        async with asyncio.timeout(10):
+            await self._ws.send_str(data)
 
     async def close(self) -> None:
         await self._ws.close()
@@ -70,7 +73,7 @@ class WSConnectionHub:
         self.debug = debug
         self.clients: set[WSConnection] = set()
         self._heartbeat_task: asyncio.Task | None = None
-        self._message_tasks: set[asyncio.Task] = set()
+        self._message_tasks = BoundedTasks(64)
 
     @property
     def has_clients(self) -> bool:
@@ -98,11 +101,9 @@ class WSConnectionHub:
             ensure_ascii=False,
         )
 
-    def dispatch_message(self, connection: WSConnection, raw: str) -> None:
-        """独立处理 action，避免阻塞连接的接收循环。"""
-        task = asyncio.create_task(self.handle_message(connection, raw))
-        self._message_tasks.add(task)
-        task.add_done_callback(self._message_tasks.discard)
+    async def dispatch_message(self, connection: WSConnection, raw: str) -> None:
+        """仅在并发槽位耗尽时暂停接收。"""
+        await self._message_tasks.submit(self.handle_message, connection, raw)
 
     async def handle_message(self, connection: WSConnection, raw: str) -> None:
         try:
@@ -195,11 +196,8 @@ class WSConnectionHub:
             await asyncio.gather(self._heartbeat_task, return_exceptions=True)
             self._heartbeat_task = None
 
-        if self._message_tasks:
-            await asyncio.gather(*self._message_tasks, return_exceptions=True)
-            self._message_tasks.clear()
+        await self._message_tasks.close(grace=1)
 
-        for connection in list(self.clients):
-            with contextlib.suppress(Exception):
-                await connection.close()
+        clients = tuple(self.clients)
         self.clients.clear()
+        await asyncio.gather(*(client.close() for client in clients), return_exceptions=True)
