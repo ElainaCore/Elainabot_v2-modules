@@ -12,7 +12,6 @@ DEFAULTS: dict[str, Any] = {
     "provider_id": "",
     "model_preference": "",
     "temperature": 0.3,
-    "max_iterations": 50,
     "system_prompt": "",
     "reasoning_effort": "",
     "history_limit": 50,
@@ -96,11 +95,6 @@ def _normalize_runtime_value(key: str, value):
             return min(2.0, max(0.0, float(value)))
         except (TypeError, ValueError) as error:
             raise ValueError("temperature 必须是 0 到 2 的数字") from error
-    if key == "max_iterations":
-        try:
-            return min(100, max(1, int(value)))
-        except (TypeError, ValueError) as error:
-            raise ValueError("max_iterations 必须是 1 到 100 的整数") from error
     if key in {"tool_timeout", "repeat_failure_limit"}:
         lower, upper = (5, 600) if key == "tool_timeout" else (1, 10)
         try:
@@ -159,13 +153,6 @@ def temperature() -> float:
         return min(2.0, max(0.0, float(_setting("temperature"))))
     except (TypeError, ValueError):
         return DEFAULTS["temperature"]
-
-
-def max_iterations() -> int:
-    try:
-        return min(100, max(1, int(_setting("max_iterations"))))
-    except (TypeError, ValueError):
-        return DEFAULTS["max_iterations"]
 
 
 def enabled() -> bool:
@@ -255,7 +242,6 @@ def public_config() -> dict:
         "provider_id": provider_id(),
         "model_preference": model_preference(),
         "temperature": temperature(),
-        "max_iterations": max_iterations(),
         "history_limit": history_limit(),
         "tool_timeout": tool_timeout(),
         "repeat_failure_limit": repeat_failure_limit(),

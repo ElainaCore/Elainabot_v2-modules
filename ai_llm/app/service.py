@@ -22,6 +22,7 @@ from xml.etree import ElementTree
 import aiohttp
 
 from .tools import PluginToolRegistry
+from .tool_context import ToolContext, context_overflow
 from .balance import BalanceReader
 from .audit import InvocationAudit
 from .runtime import AgentRuntime
@@ -796,6 +797,7 @@ def normalize_config(value: dict | None) -> dict:
 class AIService:
     supports_model_timeout = True
     supports_stream_timeout = True
+    supports_continuous_tools = True
 
     def __init__(self, config: dict, save_callback, data_dir: str = ''):
         self._config = normalize_config(config)
@@ -1353,6 +1355,8 @@ class AIService:
                 return await self._request_once(provider, adapted, run_id)
             except AIProviderError as error:
                 detail = str(error).lower()
+                if context_overflow(error):
+                    raise
                 if not any(code in detail for code in ('http 400', 'http 422')):
                     raise
                 if 'max_tokens' in detail and 'max_tokens' in adapted:
@@ -1706,6 +1710,8 @@ class AIService:
         tools: list[dict] | None = None,
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int | None = None,
+        continuous_tools: bool = False,
+        on_context_compact: Callable[[dict], None] | None = None,
         session_id: str = '',
         runtime_prompt: str = '',
         enable_runtime_tools: bool = False,
@@ -1743,7 +1749,7 @@ class AIService:
                 raise AIServiceError('没有可用的 AI 接口')
             prepared_messages = (
                 self.runtime.prepare_context(messages)
-                if prepare_context and self._config.get('context', {}).get('compress_enabled', True)
+                if not continuous_tools and prepare_context and self._config.get('context', {}).get('compress_enabled', True)
                 else copy.deepcopy(messages)
             )
             prompts = [
@@ -1921,6 +1927,7 @@ class AIService:
                         combined_handler if all_tools else None, max_tool_rounds,
                         run_id, completion_validator,
                         execute_tools=execute_tools, request=request,
+                        continuous_tools=continuous_tools, on_context_compact=on_context_compact,
                     )
                     self._cooldowns.pop(key, None)
                     result['run_id'] = run_id
@@ -1972,6 +1979,8 @@ class AIService:
         completion_validator: CompletionValidator | None = None,
         execute_tools: bool = True,
         *, request: Callable[[dict], Awaitable[dict]],
+        continuous_tools: bool = False,
+        on_context_compact: Callable[[dict], None] | None = None,
     ) -> dict:
         payload_messages = copy.deepcopy(messages)
         if system_prompt:
@@ -1986,34 +1995,45 @@ class AIService:
             payload['tools'] = tools
             payload['tool_choice'] = 'required' if completion_validator is not None else 'auto'
         rounds = self._config['max_tool_rounds'] if max_tool_rounds is None else max_tool_rounds
+        context = ToolContext(payload_messages, self._config['context'], on_context_compact) if continuous_tools else None
         tool_events: list[dict[str, object]] = []
-        for _round in range(max(1, rounds + 1)):
-            try:
-                data = await request(payload)
-            except AIServiceError as error:
-                error_text = str(error).lower()
-                if (
-                    payload.get('tool_choice') == 'required'
-                    and 'tool_choice' in error_text
-                ):
-                    # 部分兼容接口仅接受 auto，完成校验仍会阻止纯文本误报成功。
-                    payload['tool_choice'] = 'auto'
+        round_index = 0
+        validation_failures = 0
+        while True:
+            at_limit = not continuous_tools and round_index >= rounds
+            round_index += 1
+            if context:
+                context.compact(payload)
+            # 仅重试模型请求。工具、预执行证据和校验器状态均留在同一次任务内。
+            while True:
+                try:
                     data = await request(payload)
-                elif 'tools' in payload and _tools_parameter_unsupported(error_text):
-                    # 仅当接口明确拒绝原生工具时添加兼容说明，避免每轮发送两套协议。
-                    payload.pop('tools', None)
-                    payload.pop('tool_choice', None)
-                    protocol = _text_tool_protocol(tools)
-                    if system_prompt:
-                        payload_messages[0]['content'] += '\n\n' + protocol
+                    break
+                except AIServiceError as error:
+                    error_text = str(error).lower()
+                    if context and context_overflow(error):
+                        if not context.compact(payload, forced=True):
+                            raise AIExecutionIncomplete(
+                                '已压缩历史，当前任务、附件和工具定义仍超过模型上下文，请缩小输入或更换模型。'
+                            ) from error
+                    elif payload.get('tool_choice') == 'required' and 'tool_choice' in error_text:
+                        payload['tool_choice'] = 'auto'
+                    elif 'tools' in payload and _tools_parameter_unsupported(error_text):
+                        payload.pop('tools', None)
+                        payload.pop('tool_choice', None)
+                        protocol = _text_tool_protocol(tools)
+                        if system_prompt:
+                            payload_messages[0]['content'] += '\n\n' + protocol
+                        else:
+                            payload_messages.insert(0, {'role': 'system', 'content': protocol})
+                    elif 'max_tokens' in error_text and 'max_tokens' in payload:
+                        payload['max_completion_tokens'] = payload.pop('max_tokens')
                     else:
-                        payload_messages.insert(0, {'role': 'system', 'content': protocol})
-                    data = await request(payload)
-                elif 'max_tokens' in error_text and 'max_completion_tokens' not in payload:
-                    payload['max_completion_tokens'] = payload.pop('max_tokens')
-                    data = await request(payload)
-                else:
-                    raise
+                        raise
+            if context:
+                usage = data.get('usage') or {}
+                used = usage.get('prompt_tokens') or usage.get('input_tokens')
+                context.prompt_tokens = used if isinstance(used, int) else 0
             try:
                 message = data['choices'][0]['message']
             except (KeyError, IndexError, TypeError) as error:
@@ -2038,7 +2058,8 @@ class AIService:
                     if completion_validator is not None else None
                 )
                 if validation_error:
-                    if not tools or tool_handler is None or _round >= rounds:
+                    validation_failures += 1
+                    if not tools or tool_handler is None or at_limit or (context and validation_failures >= 3):
                         raise AIExecutionIncomplete(str(validation_error))
                     payload['messages'].extend((
                         {'role': 'assistant', 'content': text},
@@ -2051,7 +2072,8 @@ class AIService:
                             ),
                         },
                     ))
-                    payload['tool_choice'] = 'required'
+                    if 'tools' in payload:
+                        payload['tool_choice'] = 'required'
                     continue
                 self._health[(provider['id'], model)] = {
                     'ok': True, 'error': '', 'checked_at': int(time.time()),
@@ -2074,8 +2096,11 @@ class AIService:
                     'model': model,
                     'usage': data.get('usage') or {},
                 }
-            if tool_handler is None or _round >= rounds:
-                raise AIServiceError('模型请求了不可用工具或达到工具轮数上限')
+            if tool_handler is None:
+                raise AIServiceError('模型请求了不可用工具')
+            if at_limit:
+                raise AIServiceError('达到工具轮数上限')
+            validation_failures = 0
             if len(tool_calls) > 8:
                 raise AIProviderError('接口单次返回的工具调用超过 8 个')
             if text_protocol:
@@ -2122,6 +2147,8 @@ class AIService:
                         'name': function_name,
                         'content': serialized,
                     })
+            if context and context.repeating(tool_events[-len(tool_calls):]):
+                raise AIExecutionIncomplete('模型反复请求相同操作且结果没有变化，已停止重复执行。')
             if text_protocol:
                 payload['messages'].append({
                     'role': 'user',
@@ -2132,4 +2159,3 @@ class AIService:
                 })
             if 'tools' in payload:
                 payload['tool_choice'] = 'auto'
-        raise AIServiceError('达到工具轮数上限')

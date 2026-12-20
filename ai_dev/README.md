@@ -4,11 +4,17 @@
 
 ## 安装为模块
 
-在 ElainaBot v2 后台打开「插件市场 → 模块」，搜索 `ai_dev` 并安装。也可以将本仓库的 `ai_dev/` 目录放入框架的 `modules/`。安装后在「插件模块 → 模块」确认 AI 开发助手已启用。使用工作台前，请启用 `ai_llm` 并配置模型服务。工作台位于侧边栏「AI 开发」，外部 AI 通过下方的 HTTP API 接入。
+在 ElainaBot v2 后台打开「插件市场 → 模块」，搜索 `ai_dev` 并安装。也可以将本仓库的 `ai_dev/` 目录放入框架的 `modules/`。安装后在「插件模块 → 模块」确认 AI 开发助手已启用。使用侧边栏「AI 开发」中的内置对话前，请启用 `ai_llm` 并配置模型。只使用外部 AI 时，可直接打开「外部接入」，无需配置本地模型。
 
-从旧版升级时，先在后台停用「AI 开发助手」旧插件，再安装模块。模块兼容市场安装的 `plugins/AI开发插件` 和手动安装的 `plugins/ai_dev`。首次启用只从旧插件的数据目录导入 `runtime_config.json`，已有模块设置优先。旧会话和事件记录留在原目录，新对话从模块的 `data/` 开始。停用或重载模块会撤销外部授权并关闭当前工作台事件流，重新启用后可签发新密钥。
+首次安装也可以在模块管理页上传 `ai_dev.zip`，文件名决定安装目录。**已有安装请先备份 `modules/ai_dev/data/`**。框架上传 ZIP 时会替换模块目录，升级后请在启用前恢复原有数据和配置。
+
+从旧版升级时，先在后台停用「AI 开发助手」旧插件，再安装模块。模块兼容市场安装的 `plugins/AI开发插件` 和手动安装的 `plugins/ai_dev`。首次启用只从旧插件的数据目录导入 `runtime_config.json`，已有模块设置优先。旧会话和事件记录留在原目录，新对话从模块的 `data/` 开始。从 2.3.x 升级时，旧版内存中的临时授权会失效，请通过新版面板重新签发。
 
 ## 开发流程
+
+单独询问「检查系统与框架状态」或「列出当前所有插件」时，工作台直接显示一次只读采样，不发送模型请求。带截图、选定目标或后续操作的任务仍由模型处理。机器人数量表示注册数量，连接情况需单独检查。
+
+开启 Skills 后，工作台按当前任务提供运行状态、插件开发、故障诊断或代码审查指南。内置指南可直接使用，无需中央服务支持额外的注册接口。只有工具清单中存在 `load_skill` 时才能按枚举读取额外的中央 Skill。
 
 启用「计划 → 开发 → 验证流程」后，复杂任务会被引导先读取必要证据，通过 `update_plan` 维护 pending / in_progress / completed 步骤，再修改、检查 Git diff、测试和报告结果。计划随当前会话事件保存，并在面板事件流显示。简单任务无需创建计划。此流程是模型工作指引，不代表测试必然通过；完成证据仍由现有执行校验器检查。
 
@@ -16,20 +22,125 @@
 
 ## 设置
 
-点击面板设置按钮可调整温度、最大工具轮数、历史用户轮数、单工具等待超时、相同参数失败上限、开发与分析附加要求，以及 Skills / MCP / Agent 中央能力。接口和密钥继续由中央 AI LLM 管理。
+内置对话从 2.6 起使用 AI LLM 1.6 或更高版本。升级时先更新 AI LLM。点击面板设置按钮可调整温度、历史用户轮数、单工具等待超时、相同参数失败上限、开发与分析附加要求，以及 Skills / MCP / Agent 中央能力。接口和密钥继续由中央 AI LLM 管理。
 
-- 历史按完整用户轮次裁剪，保留最近指定数量，不拆开工具调用与返回。
+- 开发、只读分析和选定插件读取均可持续调用工具。旧版 `max_iterations` 配置不再生效。历史轮数只影响新任务带入的对话。
+- 执行中按 AI LLM 的「最大上下文 Token」、输入估算和模型返回的用量自动压缩。保留系统要求、当前用户输入和近期完整的工具调用，较早的记录提取为摘要。压缩只影响发送给模型的内容，原始会话和执行校验记录不受影响。
+- 模型报告上下文超限时继续缩减历史并重试本次模型请求。压缩过程会显示在执行记录中。当前输入、附件和必要工具单独就超过模型容量时，任务会提示缩小输入或更换模型。
+- 运行时可点击输入框旁的停止按钮。已完成的操作不会自动撤回。
 - 单工具超时限制异步等待；已在底层线程或外部进程执行的操作可能继续运行，超时后应检查实际状态再决定是否重试。
-- 同一工具和参数失败达到上限后拒绝再次执行，提示模型改变参数或方案；整个任务仍受工具轮数限制。
-- 当前任务的计划记录在会话事件中；每个新用户请求重新建立执行上下文。
+- 同一工具和参数失败达到上限后拒绝再次执行，提示模型改变参数或方案。反复请求相同操作且结果不变、或连续无法通过执行校验时会停止并标记未完成。
+- 源码读取、搜索和测试优先复用已成功的结果。压缩后可重新读取需要的源码。文件或配置变更后重新验证。
+- 每个新用户请求单独跟踪执行进度，计划记录在会话事件中。
 
 ## 外部 AI 接入
 
-在「AI 开发 → 设置 → 外部接入」填写 **1–24 小时**并签发密钥。点击「复制给 AI」，将包含接入地址、密钥和操作指引的完整说明私下交给支持发起 HTTP 请求的 AI 客户端。
+在 AI 开发顶部「自动接口」左边点击「外部接入」，选择接入方式、权限和 **1–24 小时**有效期，或勾选「长期有效」。展开「授权范围」，只勾选本次需要的 Skill。未安装 `ai_llm` 时，可从提示页直接进入「外部接入」。
 
-每次最多有一枚待兑换密钥或一个有效会话。首次成功兑换后才开始计时，并将会话绑定到当时的客户端 IP。面板会显示绑定 IP 和到期时间。如果 AI 客户端需要换出口 IP，请重新签发密钥。重新签发、撤销、切换 HTTP 设置、关闭 AI 开发助手、热重载或重启框架都会使现有授权失效。已开始的调用可继续完成。
+| 接入方式 | 适用客户端 | 如何连接 |
+| --- | --- | --- |
+| MCP · Streamable HTTP | 支持远程 MCP 和 Bearer 请求头的客户端 | 签发令牌，复制客户端配置，连接 `/mcp` |
+| HTTP API | 能自行发起 HTTP 请求的 AI 或脚本 | 签发短期密钥，点击「复制给 AI」，私下发给可信客户端。直接用 Bearer 密钥请求 `/skills` |
 
-接入 API 挂载在 `/api/ext/aidev/external` 下，面板自动生成地址。从公网 IP、域名或端口映射后的地址打开后台时，接入地址沿用当前浏览器的协议、主机和端口。从本机直接打开时，面板会优先选择服务器监听的公网 IP，其次选择可用的其他网络 IP。仅监听回环时使用本机地址。若服务器位于 NAT 后，请用映射后的公网地址打开后台。
+默认选择「短期密钥 · HTTP API」和「允许读写」，新密钥默认勾选全部 Skill。只需查询时改选「仅读取」。短期密钥从签发起计时，默认 1 小时，即使未连接也会到期。MCP 令牌从首次初始化起计时。每把凭据在首次接入时独立绑定出口 IP，重复使用不续期。
+
+「复制给 AI」会生成四行接入说明。未指定任务时，AI 只报告接入结果，并根据本次授权的 Skill 和权限说明能做哪些事。说明中含密钥，仅发给可信客户端。
+
+### 密钥管理
+
+「外部接入 → 密钥管理」展示所有凭据的名称、编号尾号、协议、权限、范围数量、状态、绑定 IP 和有效期。密钥原文只显示一次，关闭或切换页面前请先复制。
+
+- **修改**可更改名称、有效小时数、权限及 Skill 范围。调整后的时长仍从原计时起点计算，修改权限立即生效。更新客户端工具列表后再继续任务。
+- **重新签发**可更换协议，并为该记录生成新密钥。旧令牌立即失效，新凭据重新绑定 IP，不影响其他记录。
+- **吊销**使该凭据及其会话失效，保留管理记录。**删除**同时移除记录。**全部吊销**和切换远程 HTTP 设置均影响所有有效密钥。已经执行的操作不会自动撤回。
+- 2.4 起，密钥摘要和权限元数据保存在 `data/external_grants.json`，重启后按原到期时间继续生效。请保护该文件，不要分发到其他实例。工作台设置中停用 AI 开发能力会吊销全部密钥。试运行的源码只保存在内存中，重启后安装前需重新测试。
+
+每条记录都有「调用日志」入口，可查看时间、操作、协议、来源 IP、HTTP 状态、调用结果及耗时，支持筛选失败和翻页。日志保存在 `data/external_calls.sqlite3`，每把密钥最多 500 条。未能识别凭据的请求无法归属到具体密钥。不会记录密钥原文、参数、源码和响应正文。吊销或重签保留历史，删除密钥时清除相关日志。
+
+重启后，HTTP 密钥和 MCP 令牌可以继续使用，IP 绑定和原到期时间保持不变。升级前签发的「旧版 HTTP」保留原规则，未兑换的仍可兑换一次，已兑换的继续使用原 `access_token`。如需可重复使用的密钥，在密钥管理中重新签发，旧凭据随即失效。「长期有效」的授权在主动吊销、重签或删除前没有固定到期时间。
+
+### 连接 MCP 客户端
+
+面板生成的完整地址形如 `https://bot.example.com/api/ext/aidev/external/mcp`。客户端每次请求都需要携带 `Authorization: Bearer <MCP 令牌>`，令牌无需兑换。请勿将令牌放在 URL 中。
+
+- **Codex** 默认「TOML · 含令牌」会将刚签发的 MCP 令牌填入 `http_headers`。复制到个人 `~/.codex/config.toml`，替换原有的 `[mcp_servers.elaina]` 块并重新连接。也可以选择「TOML · 环境变量」，单独复制令牌并设置进程环境变量 `ELAINA_MCP_TOKEN`。不要把令牌原文写进 `bearer_token_env_var`。[Codex MCP 配置](https://developers.openai.com/codex/mcp/)
+- **Claude Code** 选择 JSON，将 `mcpServers.elaina` 合并到客户端配置。此格式包含明文令牌，请勿将其提交到仓库。[Claude Code MCP 配置](https://code.claude.com/docs/en/mcp)
+
+可先让 AI「使用框架巡检 Skill，只读检查在线状态与最近的错误来源」。若客户端只支持工具，调用 `list_skills` 查看目录，再向 `load_skill` 传入 `{"skill_id":"framework-health"}`。支持 MCP 提示词的客户端也可从 `prompts/list` 选取同名指南，通过 `prompts/get` 获取内容。
+
+服务端支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call` 和上述提示词方法。采用 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 单次 JSON 响应模式，支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`。无需额外端口和 MCP 依赖。不建立独立 SSE 流，已授权的 GET 或 DELETE 请求返回 405。
+
+外部 HTTP 和 MCP 不提供通用脚本、终端命令或工作区工具。工具执行前和结果返回前会核对授权，执行期间吊销密钥会阻止结果返回，无法撤回已发生的副作用。绑定特定机器人的接入不能修改全局配置、重载模块或执行其他全局写入。插件试运行和安装会运行宿主代码，请只向可信客户端授予这些权限。
+
+### 修改框架与插件配置
+
+勾选 `framework-settings` 后用 `get_framework_settings` 查看当前设置，用 `update_framework_settings` 批量修改。自动更新和依赖安装策略单独授权 `framework-automation`。管理密码、网络监听、信任代理和镜像源不开放。
+
+勾选 `plugin-settings` 后用 `list_plugin_configs` 查询插件的配置文件，再用 `get_plugin_config` 读取过滤后的字段。`update_plugin_config` 接受 `name`、`file`、`revision` 和 `changes`。路径直接使用返回的 JSON Pointer，如 `{"/reply/enabled":true}`。当前支持插件 config 目录下的 YAML、JSON 和 data 下可识别的配置文件，单个文件不超过 256 KiB。只更新已有标量，包括列表内的字段。隐藏常见敏感字段和变量引用，请仅向可信客户端授权。
+
+批量修改需要使用上次读取返回的 `revision`。传 `preview:true` 只校验和预览。正式保存时先备份到框架 `data/backup`，再原子替换和回读。版本冲突时重新读取并核对改动。框架设置保存后更新配置缓存，具体生效时间见 `restart_required`。插件配置不自动重载。如需重载，还应授权 `plugin-debug` 并明确要求执行。
+
+### Skill 与权限
+
+MCP 负责发现和调用工具。Skill 以 `skills/<名称>/SKILL.md` 保存场景说明、工具清单与核验步骤。这里使用模块自带的指南，中央 AI LLM 中的私有 Skill、其他 MCP 服务器及工作区源码工具均不对外发布。
+
+| 场景 | Skill 名称 |
+| --- | --- |
+| 插件开发文档、源码检查、试运行和新插件安装 | `plugin-development` |
+| 上传、测试、安装及已安装插件复测 | `plugin-delivery`、`plugin-testing` |
+| 已注册插件接口、框架工具映射 | `plugin-routes`、`framework-interfaces` |
+| 插件配置、框架自动更新与依赖策略 | `plugin-settings`、`framework-automation` |
+| 框架巡检、设置、升级与重启 | `framework-health`、`framework-settings`、`framework-upgrade` |
+| 机器人连接与配置、资料表 | `bot-diagnostics`、`bot-records` |
+| 插件与指令排查、模块管理、扩展市场与卸载 | `plugin-debug`、`module-management`、`extension-market` |
+| 聊天记录检索、发送与撤回 | `chat-search`、`qq-messaging` |
+| 群管理、QQ 菜单与指令面板、运营统计 | `group-management`、`qq-menu`、`statistics-report` |
+
+服务端仅开放所选场景包含的工具，始终保留 `framework_status`、`list_skills`、`load_skill`。默认「允许读写」，请只勾选本次需要的 Skill。仅读取时仍能查询所选范围内的聊天或资料。发消息、删除、重启等操作会在授权范围内直接执行。
+
+### 让外部 AI 开发和测试插件
+
+只需编写代码时，选择「仅读取」并勾选「插件开发与文档」。通过 `list_dev_docs` 查询 14 个文档主题，`read_dev_doc` 传 `{"doc_id":"ai"}` 读取本机的 `docs/AI.md`，用 `next_line` 作为下一页的 `start_line`。若框架未附带文档，`load_skill` 传 `{"skill_id":"plugin-development"}` 仍能取得内置模板和测试说明。静态检查 `check_plugin` 可以检查路径和语法，不会导入插件。
+
+测试与安装需要「允许读写」密钥，勾选「插件开发与文档」或「插件上传与安装」。AI 在试运行请求中传 `target` 自选目录名，例如 `hello_demo`。名称以小写字母开头，最多 48 个小写字母、数字和下划线。禁止覆盖现有目录。同一把密钥可先后交付多个新插件，每次只保留最近一次试运行的源码。绑定特定机器人的 AI 开发助手不能安装全局插件。新密钥的插件权限与签发地址无关。已有密钥在管理页勾选所需 Skill 并保存后生效。
+
+上传 ZIP 时用 `check_plugin_zip` 做静态检查，或用 `test_plugin_zip` 提交 `target`、`archive_base64` 和 `cases`。压缩前后均限制 512 KiB，可有一层外目录。试运行通过后用 `install_plugin` 提交 `revision`，再用 `test_installed_plugin` 复测安装快照。`test_existing_plugin` 对已启用的兼容插件复测当前磁盘源码，跳过配置和运行数据。
+
+用 `search_interfaces` 查找框架内部路径对应的工具。用 `list_plugin_routes` 查询插件注册表。读写授权可用 `call_plugin_route` 传 `plugin`、`method`、`path`、`query` 和可选的 JSON 对象 `body`。仅支持公开路由和插件明确开放给外部 AI 的路由。受保护的处理函数设置 `__ai_access__ = True` 会允许已获授权的外部 AI 实际执行它，须自行核验业务权限。请求不携带面板身份，仅模拟常用查询和 JSON 字段，响应只返回最多 64 KiB 的 JSON 或纯文本。
+
+**此权限允许以框架进程的系统权限执行 Python，请仅交给完全信任的客户端。** 指定目录只限制安装器的目标。测试使用临时进程、空白配置和模拟发送器，不能隔离插件主动发起的网络访问、文件读写或其他副作用。安装会把插件加载到正在运行的框架，撤销凭据不会卸载已安装的插件。
+
+下面这段任务可直接交给已接入的客户端。
+
+> 使用 plugin-development Skill，先查本机开发文档，编写一个响应「问好 小明」的插件。检查语法，测试群聊成功、私聊缺参和无关消息不触发。全部通过后安装并复测，报告插件目录、处理器和实际捕获的回复。
+
+MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具名和 arguments。先将下列示例中的 files 交给 `check_plugin`。之后提交完整试运行请求。
+
+```json
+{
+  "name": "test_plugin",
+  "arguments": {
+    "target": "hello_demo",
+    "files": [
+      {"path": "main.py", "content": "from core.plugin.decorators import handler\nfrom core.message.event import MESSAGE_TYPES\n\n@handler(r'^问好(?:\\s+(.+))?$', name='问好', event_types=MESSAGE_TYPES)\nasync def greet(event, match):\n    name = match.group(1)\n    await event.reply(f'你好，{name}！' if name else '请提供名字', msg_type=0)\n"}
+    ],
+    "cases": [
+      {"scene": "group", "text": "问好 小明", "reply_contains": "你好，小明！"},
+      {"scene": "private", "text": "问好", "reply_contains": "请提供名字"},
+      {"text": "无关消息", "expect_match": false}
+    ]
+  }
+}
+```
+
+- `files` 需要包含唯一入口 `main.py`。路径相对于插件目录，可传多文件，最多 48 个 UTF-8 文本文件、合计 512 KiB。支持 `.py`、`.md`、`.html`、`.css`、`.js`、`.json`，不接受依赖清单、绝对路径、运行数据或任意命令。需要的第三方依赖由管理员提前安装。
+- `cases` 最多 8 条，默认模拟普通用户私聊，可用 `as_owner: true` 模拟主人。省略用例时只检查编译、导入、加载与卸载。试运行进程限时 20 秒，结果中查看 `passed`、`handlers`、`cases` 和 `errors`。调用成功仍需检查 `passed`。每个用例中的 `matched` 表示实际执行了指令处理器，`handled` 表示框架已处理事件。权限拦截时可能出现 `handled=true` 和 `matched=false`。
+- 测试通过后，提交 `{"name":"install_plugin","arguments":{"revision":"上一步返回的 revision"}}`。服务端只使用本次授权中通过测试的源文件快照，不复制测试产生的配置。已有、已停用或保留目录会被拒绝。加载失败时撤回本次新增目录，插件代码已经产生的外部副作用无法自动撤回。
+- 安装后调用 `test_installed_plugin`，只传 `{"cases":[{"text":"问好","reply_contains":"请提供名字"}]}`。返回安装时快照的测试结果和当前框架的 `live_status`，不向真实 QQ 发送测试消息。修改权限或范围、再次试运行、重启、凭据过期、吊销或重新签发后，旧快照失效。
+
+### 地址与代理
+
+接入 API 挂载在 `/api/ext/aidev/external` 下。从公网 IP、域名或端口映射地址打开后台时，接入地址沿用当前浏览器的协议、主机和端口。从本机打开时，可为同机客户端选择回环地址，远程接入可使用服务器监听的网络地址。若服务器位于 NAT 后，请用映射后的公网地址打开后台。
 
 远程默认使用 HTTPS。直连时，模块使用实际连接对端的 IP。有反向代理时，请将框架端口仅绑定回环，由同机代理提供公网入口，再开启框架配置 `web.trust_forwarded_headers`。单层代理可覆盖 `X-Forwarded-For` 为实际客户端 IP，并覆盖 `X-Forwarded-Proto` 为当前外部协议。该方式要求 `X-Forwarded-For` 只有一个地址。代理链、重复地址头和原始 CDN 访客头均无法作为绑定依据。[MDN 转发 IP 验证说明](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For#selecting_an_ip_address)
 
@@ -41,31 +152,46 @@
 
 框架启用代理令牌后，所有代理接入都必须通过同机验证。单一地址、代理令牌或可信来源缺失时，兑换和会话调用会返回 HTTP 403。代理日志应省略 `X-Elaina-Proxy-Token`，该令牌也应留在代理与框架之间。
 
-在接入窗口开启「允许 HTTP 接入」后，也可以使用可达的 HTTP 地址。HTTP 会明文传输凭据和数据，公网请用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
+在接入窗口开启「允许远程明文 HTTP 接入」后，也可以使用可达的 HTTP 地址。HTTP 会明文传输凭据和数据，公网请用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
+
+### 接口参考
+
+签发请求可使用 `{"label":"工作电脑","hours":2,"protocol":"mcp","read_only":true,"skill_ids":["framework-health","plugin-debug"]}`。省略接入方式和权限时默认为 HTTP 短期密钥和允许读写，省略时长默认为 1 小时，显式传 `hours: 0` 表示长期有效。新建时省略 `skill_ids` 会选中全部场景，修改时省略则保留原范围，空数组和未知名称会被拒绝。
+
+只授权插件开发、试运行与安装时，可提交 `{"hours":1,"protocol":"http","read_only":false,"skill_ids":["plugin-development"]}`。切勿将插件目录作为签发参数。`secure_delivery` 表示此密钥是否有试运行与安装权限。
 
 | 方法和路径 | 用途 | 凭据 |
 | --- | --- | --- |
 | `GET /access` | 查询授权状态、绑定 IP、到期时间及 HTTP 设置 | 框架面板登录 |
 | `POST /settings` | 切换 HTTP 接入，提交 `{"allow_http": true}` 或 `{"allow_http": false}` | 框架面板登录 |
-| `POST /access` | 签发并返回一次性 `key`，请求体为 `{"hours": 2}` | 框架面板登录 |
-| `DELETE /access` | 撤销当前密钥或会话 | 框架面板登录 |
-| `POST /session` | 兑换 `access_token`，从此时计时并绑定来源 IP，无需请求体 | `Authorization: Bearer <一次性密钥>` |
-| `GET /tools` | 获取 OpenAI function 工具描述与参数定义 | `Authorization: Bearer <会话令牌>` |
-| `GET /interfaces` | 列出当前框架后台路由、对应的外部工具及各路由的适用范围 | `Authorization: Bearer <会话令牌>` |
-| `POST /call` | 执行 `{"name":"工具名","arguments":{...}}` | `Authorization: Bearer <会话令牌>` |
+| `POST /access` | 按 `protocol`（`mcp` 或 `http`）签发凭据，仅本次响应返回 `key` | 框架面板登录 |
+| `GET /access/logs` | 查询指定 grant_id 的调用记录，按需传 before（上一页末尾 id）或 failures=1 | 框架面板登录 |
+| `POST /access/update` | 提交 `grant_id` 和待修改的 label、read_only、hours 或 skill_ids | 框架面板登录 |
+| `POST /access/rotate` | 提交 `grant_id` 及可选新设置，重签并返回新 key | 框架面板登录 |
+| `POST /access/revoke` | 按 `grant_id` 吊销单把密钥，保留记录 | 框架面板登录 |
+| `POST /access/delete` | 按 `grant_id` 停止授权并删除记录 | 框架面板登录 |
+| `DELETE /access?all=1` | 吊销全部有效凭据 | 框架面板登录 |
+| `POST /mcp` | 处理 MCP JSON-RPC 请求及通知 | `Authorization: Bearer <MCP 令牌>` |
+| `POST /session` | 兼容旧客户端，可选。签发会话令牌，无需请求体 | `Authorization: Bearer <HTTP 密钥>` |
+| `GET /skills` | 获取已授权的 Skill 目录，附加 `?skill_id=plugin-development` 可直接读取该指南 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
+| `GET /tools` | 获取 OpenAI function 工具描述与参数定义 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
+| `GET /interfaces` | 列出当前框架后台路由、对应的外部工具及各路由的适用范围 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
+| `POST /call` | 执行 `{"name":"工具名","arguments":{...}}` | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 
-外部客户端按以下顺序请求。待兑换时 `expires_at` 为 `null`，兑换成功后为 Unix 时间戳（秒）。来源 IP 与会话绑定地址不符时返回 HTTP 403。客户端可把 `/tools` 返回的 `tools` 交给支持 OpenAI function calling 的模型，并把模型的函数名和解析后的参数对象提交给 `/call`，再将 `result` 交回模型。
+2.5 起新签发的 HTTP 密钥支持直接访问，管理接口返回 `reusable_http: true`。同一密钥可在有效期内多次使用。`GET /skills` 返回操作说明 `instructions`、授权目录或指定指南，以及到期时间 `expires_at`（Unix 秒，长期有效时为 `null`）。来源 IP 不符返回 403。遇到 401 停止请求，检查授权、令牌类型和有效期。
+
+兼容接口 `POST /session` 仍返回 `access_token`、`version`、`skill_ids`、`skills_path` 和 `call_path`。单选时附带 `skill.instructions`。对可复用密钥重新申请会话会替换上一枚会话令牌，密钥仍可用，到期时间不变。
+
+下例假设客户端已从凭据库取出密钥。根据任务读取所需指南，按需查询工具参数。
 
 ```sh
 BASE=https://bot.example.com:8443/api/ext/aidev/external
-curl --fail-with-body -X POST "$BASE/session" \
-  -H "Authorization: Bearer $ELAINA_PAIRING_KEY"
-
-# 将上一步的 access_token 放入 ELAINA_ACCESS_TOKEN，再获取工具和调用。
+curl --fail-with-body "$BASE/skills?skill_id=framework-health" \
+  -H "Authorization: Bearer $ELAINA_HTTP_KEY"
 curl --fail-with-body "$BASE/tools" \
-  -H "Authorization: Bearer $ELAINA_ACCESS_TOKEN"
+  -H "Authorization: Bearer $ELAINA_HTTP_KEY"
 curl --fail-with-body -X POST "$BASE/call" \
-  -H "Authorization: Bearer $ELAINA_ACCESS_TOKEN" \
+  -H "Authorization: Bearer $ELAINA_HTTP_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"name":"framework_status","arguments":{}}'
 ```
@@ -83,7 +209,7 @@ curl --fail-with-body -X POST "$BASE/call" \
 
 `/interfaces` 以框架实际注册的后台路由生成清单，`tools` 字段列出对应的可调用工具名。工具可能为多个后台路由提供统一入口，例如 `get_statistics` 的 `view` 参数。`/tools` 返回精确的请求参数。
 
-从旧版升级后，机器人相关工具继续读取 `data/plugin_bots.yaml` 中原有的 `ai_dev` 绑定。框架更新使用官方提交校验和备份，卸载扩展保留 `data/` 与 `config/`。面板登录、账号扫码、原始凭据、可执行源码编辑和上传、通用代理、任意文件路径与原生 SQL 由其管理端权限控制。外部会话失效时返回 `401`。若兑换响应丢失，请在面板重新签发。外部操作串行执行，已有操作时返回 `409`；有副作用的请求超时后先查询当前状态。
+从旧版升级后，机器人相关工具继续读取 `data/plugin_bots.yaml` 中原有的 `ai_dev` 绑定。框架更新使用官方提交校验和备份，卸载扩展保留 `data/` 与 `config/`。面板登录、账号扫码、原始凭据、可执行源码编辑和上传、通用代理、任意文件路径与原生 SQL 由其管理端权限控制。外部会话失效时返回 `401`。外部操作串行执行，已有操作时返回 `409`；有副作用的请求超时后先查询当前状态。
 
 ### QQ 消息操作
 

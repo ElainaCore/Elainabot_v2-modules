@@ -78,6 +78,8 @@ result = await service.complete(
 )
 ```
 
+需要长时间执行工具的调用方可在 `complete` 或 `run_agent` 中传入 `continuous_tools=True`，可选 `on_context_compact` 同步回调接收压缩次数、前后估算 token 数以及是否由模型拒绝触发。此模式独立管理本次请求的上下文，忽略固定工具轮数，使用 `context.max_tokens` 和 `context.keep_recent_ratio` 控制预压缩。设为 0 的上下文预算仅在模型报告超限时触发压缩。压缩不重复执行工具。调用方仍应提供取消入口。默认模式保持原有策略。
+
 跨请求使用的工具可以注册到该服务实例：
 
 ```python

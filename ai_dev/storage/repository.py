@@ -20,6 +20,7 @@ _SENSITIVE_KEY = re.compile(
 _INLINE_SECRET = re.compile(
     r"(?i)\b(api[_-]?key|token|secret|password|passwd|authorization)\b(\s*[:=]\s*)([^\s,;]+)"
 )
+_EXTERNAL_TOKEN = re.compile(r"ead[ksm]_[A-Za-z0-9_-]{43}")
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+\-/=]+")
 _PRIVATE_ADDRESS = re.compile(
     r"(?<!\d)(?:127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})(?!\d)"
@@ -38,7 +39,7 @@ def _safe_persist(value, key: str = ""):
     if isinstance(value, tuple):
         return [_safe_persist(item) for item in value]
     if isinstance(value, str):
-        text = _BEARER.sub("Bearer [redacted]", value)
+        text = _BEARER.sub("Bearer [redacted]", _EXTERNAL_TOKEN.sub("[redacted]", value))
         text = _INLINE_SECRET.sub(
             lambda match: f"{match.group(1)}{match.group(2)}[redacted]", text
         )
@@ -205,6 +206,10 @@ class AIStore:
 
     # ==================== 事件 ====================
 
+    @property
+    def event_seq(self) -> int:
+        return self._seq
+
     def add_event(self, etype: str, data: dict, session_id: str = "") -> dict:
         """记录事件并广播给 SSE 订阅者 (etype: user/assistant/tool_call/tool_result/error/info/delta)"""
         self._seq += 1
@@ -234,7 +239,7 @@ class AIStore:
             return []
         items = [
             e
-            for e in self._events
+            for e in list(self._events)
             if e.get("session_id") == sid and e["type"] != "delta"
         ]
         return items[-limit:]

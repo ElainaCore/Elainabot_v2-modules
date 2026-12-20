@@ -20,8 +20,8 @@ from .web import routes as webpanel
 __module_meta__ = {
     "name": "AI 开发助手",
     "author": "冷曦",
-    "description": "AI 开发工作台、框架插件开发和外部 AI 接入",
-    "version": "2.1.5",
+    "description": "AI 开发工作台、框架插件开发、外部 AI 的 MCP 与 HTTP 接入及场景 Skills",
+    "version": "2.8.1",
     "github": "https://github.com/ElainaCore/Elainabot_v2-modules",
 }
 
@@ -114,7 +114,7 @@ async def setup(ctx):
                 html_file=_PANEL_HTML,
             )
             webpanel.register_routes()
-            external.start()
+            external.start(version=__module_meta__["version"], data_dir=data_dir)
             injected = central.register_capabilities() if aiconfig.enabled() else []
             if injected:
                 log.info("已向中央 AI LLM 注入 %s 个 AI 开发能力", len(injected))

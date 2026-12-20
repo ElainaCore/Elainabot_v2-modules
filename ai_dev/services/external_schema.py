@@ -59,8 +59,13 @@ def valid(value, schema):
     if type(value) is int:
         return schema.get("minimum", value) <= value <= schema.get("maximum", value)
     if isinstance(value, list):
-        return len(value) <= schema["maxItems"] and all(
+        return schema.get("minItems", 0) <= len(value) <= schema["maxItems"] and all(
             valid(item, schema["items"]) for item in value
+        )
+    if isinstance(value, dict) and "properties" in schema:
+        fields = schema["properties"]
+        return set(schema.get("required", ())) <= value.keys() <= fields.keys() and all(
+            valid(item, fields[key]) for key, item in value.items()
         )
     return True
 
@@ -72,6 +77,7 @@ class Tool:
     required: dict = field(default_factory=dict)
     optional: dict = field(default_factory=dict)
     interfaces: tuple = ()
+    read_only: bool = False
 
     def schema(self, name):
         return {

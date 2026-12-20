@@ -19,6 +19,10 @@ from core.plugin.bot_scope import (
 )
 
 from ..runtime import LEGACY_PLUGIN_NAMES, MODULE_NAME
+from .external_development import CHECK_TOOL, ZIP_TOOL, EXISTING_TEST_TOOL
+from .external_routes import ROUTE_TOOLS
+from .external_settings import SETTINGS_TOOLS
+from .external_docs import TOOLS as DOC_TOOLS
 from .external_panel import TOOLS as PANEL_TOOLS
 from .external_schema import (
     APPID,
@@ -34,28 +38,6 @@ from .external_schema import (
     string,
 )
 
-
-_SETTINGS = {
-    "web.framework_name": (str, "Elaina"),
-    "web.pc_title_suffix": (str, "仪表盘"),
-    "web.login_title_suffix": (str, "面板"),
-    "statistics.enabled": (bool, True),
-    "statistics.schedule_hour": (int, 4),
-    "statistics.schedule_minute": (int, 0),
-    "logging.wal_mode": (bool, True),
-    "logging.record_raw_message": (bool, True),
-    "logging.insert_interval": (int, 2),
-    "logging.batch_size": (int, 0),
-    "logging.retention_days": (int, 5),
-}
-
-_SETTING_LIMITS = {
-    "statistics.schedule_hour": (0, 23),
-    "statistics.schedule_minute": (0, 59),
-    "logging.insert_interval": (0, 3600),
-    "logging.batch_size": (0, 100000),
-    "logging.retention_days": (0, 3650),
-}
 
 _BOT_SETTINGS = (
     "message.use_markdown",
@@ -1078,35 +1060,6 @@ async def _set_bot_setting(appid, key, value):
     return {"appid": appid, "key": key, "value": value}
 
 
-async def _get_framework_settings():
-    values = {}
-    for key, (kind, default) in _SETTINGS.items():
-        value = cfg.get("settings", key, default)
-        values[key] = value if type(value) is kind else default
-    return {"settings": values}
-
-
-async def _set_framework_setting(key, value):
-    if key not in _SETTINGS or type(value) is not _SETTINGS[key][0]:
-        raise OperationError("配置项未开放或值类型不正确")
-    if isinstance(value, str) and (
-        len(value) > 80
-        or "${" in value
-        or any(char in "<>&" or ord(char) < 32 for char in value)
-    ):
-        raise OperationError("标题须为不含标记或变量引用的单行文本，最多 80 个字符")
-    if key in _SETTING_LIMITS:
-        low, high = _SETTING_LIMITS[key]
-        if not isinstance(value, (int, float)) or not low <= value <= high:
-            raise OperationError(f"配置值必须在 {low}–{high} 之间")
-    await asyncio.to_thread(cfg.set_value, "settings", key, value)
-    return {
-        "key": key,
-        "value": value,
-        "restart_required": key.startswith(("statistics.schedule_", "logging.")),
-    }
-
-
 async def _restart_framework():
     app = _app()
     if app._stop_event is None or app._stop_event.is_set():
@@ -1145,16 +1098,42 @@ _ALIASES = ("GET /api/statistics",) + tuple(
     )
 )
 
-_TOOLS = {
+async def search_interfaces(keyword="", method=None, page=1, callable_only=False, *, allowed=()):
+    rows = [
+        entry for entry in framework_interfaces(allowed)
+        if (not method or entry["method"] == method)
+        and (not callable_only or entry["tools"])
+        and keyword.casefold() in (entry["path"] + " " + " ".join(entry["tools"])).casefold()
+    ]
+    start = (page - 1) * 50
+    return {"interfaces": rows[start:start + 50], "page": page, "total": len(rows)}
+
+
+TOOLS = {
+    **DOC_TOOLS,
+    **ROUTE_TOOLS,
+    **SETTINGS_TOOLS,
+    "search_interfaces": Tool(
+        search_interfaces, "按关键词、HTTP 方法和当前授权筛选框架接口与工具映射，每页 50 条。",
+        optional={
+            "keyword": string(128), "method": choices("GET", "POST", "PUT", "PATCH", "DELETE"),
+            "page": integer(1, 10000), "callable_only": BOOL,
+        }, read_only=True,
+    ),
+    "test_existing_plugin": EXISTING_TEST_TOOL,
+    "check_plugin_zip": ZIP_TOOL,
+    "check_plugin": CHECK_TOOL,
     "framework_status": Tool(
         _framework_status,
         "查看框架与组件运行数量",
         interfaces=("GET /health", "GET /api/system/info"),
+        read_only=True,
     ),
     "framework_metrics": Tool(
         _framework_metrics,
         "读取框架进程资源和运行指标",
         interfaces=("GET /api/system/info",),
+        read_only=True,
     ),
     "recent_logs": Tool(
         _recent_logs,
@@ -1162,25 +1141,32 @@ _TOOLS = {
         {"log_type": choices("framework", "error", "console", "message", "lifecycle")},
         _APPID,
         ("GET /api/logs/recent",),
+        read_only=True,
     ),
     "list_web_pages": Tool(
         _get_web_page_list,
         "查看框架已登记的插件面板",
         interfaces=("GET /api/web-pages",),
+        read_only=True,
     ),
     "list_bots": Tool(
         _list_bots,
         "列出机器人及其连接状态",
         interfaces=("GET /api/bots", "GET /api/openapi/menu-panel/bots"),
+        read_only=True,
     ),
     "get_robot_info": Tool(
         _get_robot_info,
         "查询已连接机器人的基本资料",
         _APPID,
         interfaces=("GET /api/robot/info",),
+        read_only=True,
     ),
     "get_bot_statistics": Tool(
-        _get_bot_statistics, "读取指定机器人今日消息与活跃数量", _APPID
+        _get_bot_statistics,
+        "读取指定机器人今日消息与活跃数量",
+        _APPID,
+        read_only=True,
     ),
     "get_statistics": Tool(
         _get_statistics,
@@ -1202,6 +1188,7 @@ _TOOLS = {
             "days": integer(1, 30),
         },
         _ALIASES,
+        read_only=True,
     ),
     "set_bot_enabled": Tool(
         _set_bot_enabled,
@@ -1214,6 +1201,7 @@ _TOOLS = {
         "查看已配置机器人的可管理消息和行为选项",
         _APPID,
         interfaces=("GET /api/config",),
+        read_only=True,
     ),
     "set_bot_setting": Tool(
         _set_bot_setting,
@@ -1260,6 +1248,7 @@ _TOOLS = {
         _CHAT,
         {**_PAGE, "search": string(100)},
         ("POST /api/message/chats",),
+        read_only=True,
     ),
     "get_chat_history": Tool(
         _get_chat_history,
@@ -1267,6 +1256,7 @@ _TOOLS = {
         _CHAT_ID,
         {"cursor": string(2048), "before_date": DATE, "limit": integer(1, 100)},
         ("POST /api/message/history",),
+        read_only=True,
     ),
     "get_qq_message": Tool(
         _get_qq_message,
@@ -1274,6 +1264,7 @@ _TOOLS = {
         {**_CHAT_ID, "message_id": _REPLY_ID},
         {"date": DATE},
         ("POST /api/message/history",),
+        read_only=True,
     ),
     "search_chat_messages": Tool(
         _search_chat_messages,
@@ -1281,18 +1272,21 @@ _TOOLS = {
         {**_CHAT_ID, "keyword": string(200, minLength=1)},
         {"date": DATE, **_PAGE},
         ("POST /api/message/history",),
+        read_only=True,
     ),
     "get_nicknames": Tool(
         _get_nicknames,
         "查询指定机器人已记录的一批用户昵称",
         {**_APPID, "user_ids": array(OPENID)},
         interfaces=("POST /api/message/nickname", "POST /api/message/nicknames"),
+        read_only=True,
     ),
     "get_group_remark": Tool(
         _get_group_remark,
         "查看指定群的备注及群号",
         _GROUP,
         interfaces=("GET /api/message/remarks",),
+        read_only=True,
     ),
     "set_group_remark": Tool(
         _set_group_remark,
@@ -1310,14 +1304,16 @@ _TOOLS = {
             "GET /api/plugins/folders",
             "GET /api/market/local",
         ),
+        read_only=True,
     ),
     "get_plugin_details": Tool(
         _get_plugin_details,
         "查看指定插件的入口和已安装 Python 文件名",
         _NAME,
         interfaces=("GET /api/plugins/scan-dirs",),
+        read_only=True,
     ),
-    "list_handlers": Tool(_list_handlers, "查看已注册的插件指令"),
+    "list_handlers": Tool(_list_handlers, "查看已注册的插件指令", read_only=True),
     "set_plugin_enabled": Tool(
         _set_plugin_enabled,
         "启用或停用服务器已经安装的插件",
@@ -1340,6 +1336,7 @@ _TOOLS = {
         _get_plugin_bot_bindings,
         "查询已配置的插件机器人绑定",
         interfaces=("GET /api/plugins/bots",),
+        read_only=True,
     ),
     "set_plugin_bot_binding": Tool(
         _set_plugin_bot_binding,
@@ -1348,7 +1345,10 @@ _TOOLS = {
         interfaces=("POST /api/plugins/bots",),
     ),
     "list_modules": Tool(
-        _list_modules, "列出框架模块及其启用状态", interfaces=("GET /api/modules/scan",)
+        _list_modules,
+        "列出框架模块及其启用状态",
+        interfaces=("GET /api/modules/scan",),
+        read_only=True,
     ),
     "set_module_enabled": Tool(
         _set_module_enabled,
@@ -1363,23 +1363,12 @@ _TOOLS = {
         {**_NAME, "extension_type": choices("plugin", "module")},
         interfaces=("POST /api/market/uninstall",),
     ),
-    "get_framework_settings": Tool(
-        _get_framework_settings, "读取开放的框架配置项", interfaces=("GET /api/config",)
-    ),
-    "set_framework_setting": Tool(
-        _set_framework_setting,
-        "修改 get_framework_settings 返回的配置项",
-        {
-            "key": choices(*_SETTINGS),
-            "value": {"type": ["string", "integer", "boolean"]},
-        },
-        interfaces=("POST /api/config/save",),
-    ),
     "list_bot_data_tables": Tool(
         _list_bot_data_tables,
         "查看可读取的框架机器人数据表以及对外字段",
         _APPID,
         interfaces=("GET /api/database/list", "POST /api/database/tables"),
+        read_only=True,
     ),
     "query_bot_data": Tool(
         _query_bot_data,
@@ -1387,10 +1376,11 @@ _TOOLS = {
         _BOT_TABLE,
         {**_PAGE, "lookup": OPENID, "search": string(100)},
         ("POST /api/database/query", "POST /api/database/search"),
+        read_only=True,
     ),
     "restart_framework": Tool(
         _restart_framework,
-        "请求框架重启，重启后本次授权失效",
+        "请求框架重启，连接将短暂中断，先查询状态再决定是否重试",
         interfaces=("POST /api/bot/restart",),
     ),
     "list_plugin_config_files": Tool(
@@ -1398,6 +1388,7 @@ _TOOLS = {
         "列出已安装插件的配置文件名称",
         _NAME,
         interfaces=("POST /api/plugins/config-files",),
+        read_only=True,
     ),
     "delete_bot_data_row": Tool(
         _delete_bot_data_row,
@@ -1410,20 +1401,33 @@ _TOOLS = {
         _update_environment,
         "查询框架部署类型与更新目录可写状态",
         interfaces=("GET /api/update/environment",),
+        read_only=True,
     ),
     **PANEL_TOOLS,
 }
 
 
-def tool_schemas():
-    return [tool.schema(name) for name, tool in _TOOLS.items()]
+def tool_schemas(tools=TOOLS):
+    return [tool.schema(name) for name, tool in tools.items()]
 
 
-def resolve_call(name, args):
-    if not isinstance(name, str) or name not in _TOOLS:
+def resolve_call(name, args, tools=TOOLS):
+    if not isinstance(name, str) or name not in tools:
         raise OperationError("该工具未对外开放", 404)
-    tool = _TOOLS[name]
+    tool = tools[name]
     tool.validate(args)
+    allowed = current_allowed_bots()
+    if allowed is not None:
+        # 部分机器人权限不得用于全局写入、生命周期管理或读取全部绑定关系。
+        appid = args.get("appid")
+        if appid is not None and appid not in allowed:
+            raise OperationError("机器人不在当前绑定范围内", 403)
+        if (
+            (not tool.read_only and "appid" not in tool.required)
+            or name in {"get_plugin_bot_bindings", "plugin_delivery_status"}
+            or (name == "market_list" and args.get("refresh") == "1")
+        ):
+            raise OperationError("此操作需要框架全局机器人权限", 403)
     return tool.handler
 
 
@@ -1446,11 +1450,11 @@ _RESTRICTED_PREFIXES = (
 )
 
 
-def framework_interfaces():
+def framework_interfaces(allowed=TOOLS):
     from web.api import get_routes
 
     by_route: dict[str, list[str]] = {}
-    for name, tool in _TOOLS.items():
+    for name, tool in TOOLS.items():
         for interface in tool.interfaces:
             by_route.setdefault(interface, []).append(name)
     routes = {f"{route.method} {route.path}" for route in get_routes()}
@@ -1458,9 +1462,11 @@ def framework_interfaces():
     interfaces = []
     for route in sorted(routes):
         method, path = route.split(" ", 1)
-        tools = by_route.get(route, [])
+        tools = [name for name in by_route.get(route, []) if name in allowed]
         entry = {"method": method, "path": path, "tools": tools}
-        if not tools:
+        if not tools and route in by_route:
+            entry["reason"] = "当前授权范围不包含此操作"
+        elif not tools:
             entry["reason"] = next(
                 (
                     reason

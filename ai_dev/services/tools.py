@@ -9,7 +9,9 @@ import json
 import os
 import platform
 import re
+import shlex
 import subprocess
+import sys
 import time
 import tempfile
 import threading
@@ -103,6 +105,8 @@ _SENSITIVE_PATH_NAMES = {
     "bot.yaml",
     "bot.yml",
     "credentials.json",
+    "external_grants.json",
+    "external_calls.sqlite3",
     "secrets.json",
 }
 
@@ -1001,7 +1005,7 @@ async def _t_system_info() -> dict:
         import psutil
 
         vm = psutil.virtual_memory()
-        info["cpu_percent"] = psutil.cpu_percent(interval=0.1)
+        info["cpu_percent"] = await asyncio.to_thread(psutil.cpu_percent, interval=0.1)
         info["cpu_count"] = psutil.cpu_count()
         info["memory"] = {
             "total_mb": round(vm.total / 1024 / 1024),
@@ -1016,12 +1020,24 @@ async def _t_system_info() -> dict:
         }
     except Exception as e:
         info["psutil_error"] = str(e)
-    pm = _plugin_manager()
-    if pm:
-        info["framework"] = {
-            "plugins": len(pm.plugins),
+    from core.application import get_app
+
+    app = get_app()
+    pm = app.plugin_manager if app else None
+    if pm is not None:
+        plugins = pm.plugins
+        framework = {
+            "plugins": len(plugins),
             "handlers": pm.handler_count,
+            "plugin_errors": [p.name for p in plugins.values() if p.error],
         }
+        if app.bot_registry is not None:
+            framework["bots"] = len(app.bot_registry)
+        if app.module_manager is not None:
+            framework["modules"] = sum(
+                bool(item["enabled"]) for item in app.module_manager.list_modules()
+            )
+        info["framework"] = framework
     return info
 
 
@@ -1068,6 +1084,13 @@ async def _t_run_tests(
     command = str(command or "").strip()
     if not command or len(command) > 1000:
         raise ValueError("command 不能为空且不能超过 1000 个字符")
+    words = shlex.split(command)
+    if words[:2] in (["python", "-m"], ["python3", "-m"]):
+        words = words[2:]
+    if not words or words[0] not in ("pytest", "unittest"):
+        raise ValueError("仅支持 python -m pytest 或 python -m unittest 测试套件")
+    if any(any(c in arg for c in "\r\n\0;&|<>") for arg in words):
+        raise ValueError("不允许 shell 语法")
     target = _safe_path(path or ".")
     if not os.path.isdir(target):
         raise ValueError(f"不是目录: {path}")
@@ -1078,9 +1101,10 @@ async def _t_run_tests(
     try:
         completed = await asyncio.to_thread(
             subprocess.run,
-            command,
+            [sys.executable, "-B", "-m", *words],
             cwd=target,
-            shell=True,
+            shell=False,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1347,7 +1371,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "读取仓库内任意正常文本文件的内容与 SHA-256 版本哈希；新建插件时优先读取 docs/plugin-development.md，其他文件仍可按任务需要读取。",
+            "description": "读取仓库内任意正常文本文件的内容与 SHA-256 版本哈希；新建插件时优先读取 docs/AI.md 和 docs/plugins/README.md，其他文件仍可按任务需要读取。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1592,7 +1616,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "system_info",
-            "description": "检查操作系统与框架运行状态 (OS/Python/CPU/内存/插件数)。",
+            "description": "一次读取 OS、Python、CPU、内存、进程、机器人、模块、插件加载错误及处理器数量。",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -1636,7 +1660,7 @@ TOOLS_SCHEMA = [
         "type": "function",
         "function": {
             "name": "run_tests",
-            "description": "在仓库内运行已有测试命令并返回退出码、超时状态和输出；默认 python -m pytest。",
+            "description": "仅运行已有 python -m pytest 或 python -m unittest 测试套件，不接受 shell 命令。状态查询、读文件、搜索代码请用对应专用工具。",
             "parameters": {
                 "type": "object",
                 "properties": {

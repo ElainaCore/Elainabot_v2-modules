@@ -47,6 +47,7 @@ def _adapt(
     prepare=None,
     project=None,
     global_bots=False,
+    read_only=False,
 ):
     method, _, _ = interface.partition(" ")
 
@@ -85,7 +86,9 @@ def _adapt(
             raise OperationError(detail[:240], status)
         return project(result) if project else result
 
-    return Tool(call, description, required or {}, optional or {}, (interface,))
+    return Tool(
+        call, description, required or {}, optional or {}, (interface,), read_only
+    )
 
 
 _APPID = {"appid": APPID}
@@ -152,6 +155,7 @@ TOOLS = {
         "GET /api/system/dependencies",
         dependencies.handle_dependencies,
         "查询框架声明依赖和已安装版本",
+        read_only=True,
     ),
     "framework_logs": _adapt(
         "GET /api/logs/{log_type}",
@@ -161,12 +165,14 @@ TOOLS = {
         {"page": integer(1, 1000), "size": integer(1, 100)},
         prepare=_framework_log_params,
         project=_log_metadata,
+        read_only=True,
     ),
     "panel_login_statistics": _adapt(
         "GET /api/logs/login",
         log.handle_get_login_logs,
         "查询后台登录审计的汇总数量",
         project=lambda result: result["stats"],
+        read_only=True,
     ),
     "refresh_group_info": _adapt(
         "POST /api/message/group-info/refresh",
@@ -179,6 +185,7 @@ TOOLS = {
         messages.handle_group_info_auto_refresh_status,
         "查询群资料自动刷新状态",
         global_bots=True,
+        read_only=True,
     ),
     "set_group_refresh_enabled": _adapt(
         "POST /api/message/group-info/auto-refresh",
@@ -194,18 +201,21 @@ TOOLS = {
         "查询指定群的成员角色和机器人管理员状态",
         _GROUP,
         {"user_ids": _IDS},
+        read_only=True,
     ),
     "list_user_groups": _adapt(
         "POST /api/message/user-groups",
         messages.handle_get_user_groups,
         "查询指定机器人记录的用户所在群",
         {**_APPID, "user_id": OPENID},
+        read_only=True,
     ),
     "list_group_members": _adapt(
         "POST /api/message/group-members",
         messages.handle_get_group_members,
         "查询指定群的已记录成员",
         _GROUP,
+        read_only=True,
     ),
     "mute_group_member": _adapt(
         "POST /api/message/group-member/mute",
@@ -217,6 +227,7 @@ TOOLS = {
         "GET /api/statistics/dates",
         statistics.handle_get_available_dates,
         "获取统计界面当前可选日期",
+        read_only=True,
     ),
     "market_list": _adapt(
         "GET /api/market/list",
@@ -227,17 +238,20 @@ TOOLS = {
             "category": string(100),
             "refresh": choices("1", "0"),
         },
+        read_only=True,
     ),
     "market_categories": _adapt(
         "GET /api/market/categories",
         market.handle_market_categories,
         "获取插件市场分类",
+        read_only=True,
     ),
     "market_detail": _adapt(
         "POST /api/market/detail",
         market.handle_market_detail,
         "根据目录名称读取插件市场条目",
         {"name": NAME},
+        read_only=True,
     ),
     "market_refresh": _adapt(
         "POST /api/market/refresh",
@@ -249,14 +263,19 @@ TOOLS = {
         updates.handle_get_current_version,
         "读取已安装框架版本",
         project=_version,
+        read_only=True,
     ),
     "framework_changelog": _adapt(
         "GET /api/update/changelog",
         updates.handle_get_changelog,
         "查询框架官方更新日志",
+        read_only=True,
     ),
     "check_framework_update": _adapt(
-        "GET /api/update/check", updates.handle_check_update, "查询框架官方仓库可用更新"
+        "GET /api/update/check",
+        updates.handle_check_update,
+        "查询框架官方仓库可用更新",
+        read_only=True,
     ),
     "start_framework_update": _adapt(
         "POST /api/update/start",
@@ -272,18 +291,21 @@ TOOLS = {
         updates.handle_get_update_progress,
         "查询框架更新阶段和进度",
         project=_update_progress,
+        read_only=True,
     ),
     "list_update_mirrors": _adapt(
         "GET /api/update/mirrors",
         updates.handle_get_mirrors,
         "查看框架内置的更新下载镜像",
         project=_mirrors,
+        read_only=True,
     ),
     "get_qq_menu": _adapt(
         "GET /api/openapi/menu-panel/menu",
         menu.handle_get_menu,
         "获取已绑定机器人的 QQ 全局菜单",
         _APPID,
+        read_only=True,
     ),
     "set_qq_menu": _adapt(
         "PUT /api/openapi/menu-panel/menu",
@@ -297,6 +319,7 @@ TOOLS = {
         "分页查询 QQ 指令面板",
         {**_APPID, "scope": _SCOPES},
         {"cursor": string(512), "limit": integer(1, 50)},
+        read_only=True,
     ),
     "create_qq_panel": _adapt(
         "POST /api/openapi/menu-panel/panels",
@@ -310,6 +333,7 @@ TOOLS = {
         menu.handle_get_panel,
         "查询指定 QQ 指令面板",
         _PANEL,
+        read_only=True,
     ),
     "update_qq_panel": _adapt(
         "PUT /api/openapi/menu-panel/panel",
@@ -335,6 +359,7 @@ TOOLS = {
         menu.handle_export_config,
         "导出指定 QQ 机器人的菜单和面板配置",
         _APPID,
+        read_only=True,
     ),
     "import_qq_menu_panels": _adapt(
         "POST /api/openapi/menu-panel/config/import",

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .task_skills import GUIDES
+
 _registered_service = None
 
 SELECTED_PLUGIN_READER_AGENT_ID = "selected-plugin-reader"
@@ -113,45 +115,9 @@ def _register_on(service) -> list[dict]:
         service.unregister_plugin_capabilities("ai_dev")
 
     definitions: list[tuple[str, dict[str, Any]]] = [
-        (
-            "skill",
-            {
-                "id": "elaina-plugin-development",
-                "name": "Elaina 插件开发规范",
-                "description": "AI 开发模块提供的 ElainaBot 插件分析、修改与验证工作流。",
-                "content": (
-                    "新建插件时先读取 docs/plugin-development.md，以框架开发文档为首要依据；大型插件必须使用 main.py 作为唯一入口。只有文档未覆盖、"
-                    "用户明确要求参考，或确实需要确认兼容行为时才读取最相关的已有插件。修改已有插件时读取"
-                    "目标插件和必要的框架接口，再做局部修改。保留用户已有改动；修改后执行语法检查、相关测试"
-                    "与差异检查。"
-                ),
-            },
-        ),
-        (
-            "skill",
-            {
-                "id": "elaina-debugging",
-                "name": "Elaina 故障诊断",
-                "description": "定位插件加载、命令匹配、配置、异步任务与接口调用问题。",
-                "content": (
-                    "先复现并收集证据：检查插件加载状态、错误、处理器注册、相关配置和调用日志。"
-                    "使用 search_code 定位定义与调用方，缩小到最小故障链路；需要修复时直接完成修改并验证。"
-                ),
-            },
-        ),
-        (
-            "skill",
-            {
-                "id": "elaina-code-review",
-                "name": "Elaina 代码审查",
-                "description": "审查插件行为回归、框架 API 误用、并发、资源释放与测试缺口。",
-                "content": (
-                    "先读取改动及其调用方。按严重程度报告可复现问题，重点检查异步异常、任务取消、"
-                    "热重载清理、权限边界、配置兼容和消息重复发送。结论必须引用具体文件与代码位置；"
-                    "没有发现问题时明确说明残余风险。"
-                ),
-            },
-        ),
+        ("skill", {"id": key, "name": title, "description": desc, "content": body})
+        for key, (title, desc, body) in GUIDES.items()
+    ] + [
         (
             "agent",
             {

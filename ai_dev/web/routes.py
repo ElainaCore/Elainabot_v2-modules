@@ -162,7 +162,6 @@ async def _set_config(request: web.Request):
         "provider_id",
         "model_preference",
         "temperature",
-        "max_iterations",
         "history_limit",
         "tool_timeout",
         "repeat_failure_limit",
@@ -227,10 +226,10 @@ async def _delete_session(request: web.Request):
 async def _get_history(request: web.Request):
     sid = request.query.get("session_id", "")
     store = _store()
-    msgs, events = await asyncio.gather(
-        asyncio.to_thread(store.get_messages, sid),
-        asyncio.to_thread(store.session_events, sid),
-    )
+    # 三项均为内存快照，在一次事件循环内读取，避免恰好完成时拼出两份回复。
+    task = _job_view(sid)
+    msgs = store.get_messages(sid)
+    events = store.session_events(sid, limit=2000 if task["status"] == "running" else 1000)
     # 仅返回对前端有意义的字段
     view = []
     for m in msgs:
@@ -243,7 +242,10 @@ async def _get_history(request: web.Request):
             view.append(
                 {"role": "assistant", "content": _content_text(m.get("content", ""))}
             )
-    return web.json_response({"success": True, "messages": view, "events": events})
+    return web.json_response(
+        {"success": True, "messages": view, "events": events, "task": task},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _get_workspace(request: web.Request):
@@ -385,6 +387,7 @@ async def _post_chat(request: web.Request):
         "session_id": sid,
         "request_id": request_id,
         "status": "running",
+        "start_seq": store.event_seq,
         "started_at": time.time(),
         "finished_at": 0,
         "result": None,
@@ -426,11 +429,11 @@ async def _run_chat_job(
             "message": result.get("message", ""),
             "reasoning": result.get("reasoning", ""),
             "iterations": result.get("iterations", 0),
+            "incomplete": result.get("incomplete", False),
         }
         job["status"] = "completed" if result.get("ok") else "failed"
     except asyncio.CancelledError:
-        job["status"] = "cancelled"
-        job["result"] = {"success": False, "message": "任务已取消", "iterations": 0}
+        _mark_cancelled(job, store)
         raise
     except Exception as error:
         log.exception("AI Web 后台任务异常: session=%s", session_id)
@@ -444,6 +447,47 @@ async def _run_chat_job(
 
 async def _get_task(request: web.Request):
     sid = str(request.query.get("session_id", "") or "")
+    job = _job_view(sid)
+    if "after" in request.query and "start_seq" in job:
+        try:
+            after = int(request.query["after"])
+        except ValueError:
+            return web.json_response({"success": False, "error": "事件序号无效"}, status=400)
+        # 只补本次任务的事件。切换会话或开始新任务时不带入之前的调用。
+        after = max(after, job["start_seq"])
+        job["events"] = [
+            event for event in _store().session_events(sid, limit=2000) if event["seq"] > after
+        ]
+    return web.json_response({"success": True, **job}, headers={"Cache-Control": "no-store"})
+
+
+def _mark_cancelled(job, store):
+    job["status"] = "cancelled"
+    job["finished_at"] = time.time()
+    job["result"] = {
+        "success": False,
+        "message": "任务已停止，已执行的操作不会自动撤回。",
+        "iterations": 0,
+        "incomplete": True,
+    }
+    store.add_event("info", job["result"], job["session_id"])
+
+
+async def _stop_task(request: web.Request):
+    """只停止面板看到的任务，过期标签页不能误停当前会话的新任务。"""
+    body = await _json(request) or {}
+    sid = str(body.get("session_id") or "")
+    job = _jobs().get(sid)
+    if not job or not job["request_id"] or body.get("request_id") != job["request_id"]:
+        return web.json_response({"success": False, "error": "任务已变化，请刷新状态"}, status=409)
+    if job["status"] == "running":
+        task = job["task"]
+        if not task.cancelling():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if task.cancelled() and job["status"] == "running":
+            # 协程首次调度之前就取消时，不会进入 _run_chat_job 的异常处理。
+            _mark_cancelled(job, _store())
     return web.json_response({"success": True, **_job_view(sid)})
 
 
@@ -611,6 +655,7 @@ _ROUTES = (
     ("GET", "/workspace", _get_workspace),
     ("POST", "/chat", _post_chat),
     ("GET", "/task", _get_task),
+    ("POST", "/task/stop", _stop_task),
     ("GET", "/calls", _get_calls),
     ("POST", "/clear", _clear),
     ("GET", "/stream", _stream),
