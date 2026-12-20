@@ -398,9 +398,21 @@ async def get_pool(cfg, log):
     return pool
 
 
+async def close_pool():
+    """同时解除延迟任务和持有器引用，避免重入时重复关闭。"""
+    pending = _holder['pending_close']
+    pool = _holder['pool']
+    _holder.update(sig=None, pool=None, pending_close=None)
+    if pending is not None and pending is not asyncio.current_task():
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+    if pool is not None:
+        await pool.close()
+
+
 def schedule_close(delay=3):
     """teardown 调用: 延迟关闭当前客户端; delay 内若再次 get_pool 则被取消"""
-    if _holder['pool'] is None:
+    if _holder['pool'] is None or _holder['pending_close'] is not None:
         return
     try:
         loop = asyncio.get_running_loop()
@@ -409,12 +421,7 @@ def schedule_close(delay=3):
 
     async def _close():
         await asyncio.sleep(delay)
-        pool = _holder['pool']
-        _holder['sig'] = None
-        _holder['pool'] = None
-        _holder['pending_close'] = None
-        if pool is not None:
-            with contextlib.suppress(Exception):
-                await pool.close()
+        with contextlib.suppress(Exception):
+            await close_pool()
 
     _holder['pending_close'] = loop.create_task(_close())

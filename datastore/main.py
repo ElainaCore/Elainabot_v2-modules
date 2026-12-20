@@ -25,9 +25,11 @@
 __module_meta__ = {
     'name': '数据存储引擎',
     'description': 'MySQL + Redis 统一数据存储, 异步连接池与完整 CRUD / 缓存操作',
-    'version': '1.1.2',
+    'version': '1.1.3',
     'author': 'ElainaBot',
 }
+
+import asyncio
 
 from core.base.logger import EXTENSION, get_logger
 
@@ -104,6 +106,19 @@ async def teardown():
     mysql_mod.schedule_close()
     redis_mod.schedule_close()
     _instance = None
+
+
+async def teardown_on_shutdown():
+    """进程退出时没有下一次 setup 接管连接池，必须在事件循环关闭前释放。"""
+    global _instance
+    from modules.datastore.mysql import main as mysql_mod
+    from modules.datastore.redis import main as redis_mod
+
+    _instance = None
+    results = await asyncio.gather(mysql_mod.close_pool(), redis_mod.close_pool(), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
 
 # ==================== DataStore ====================
