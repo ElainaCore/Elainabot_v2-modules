@@ -10,3 +10,5 @@ metadata:
 - 指令缺失时用 `list_handlers` 核对注册结果，用 `get_plugin_bot_bindings` 对照 `list_bots` 返回的 appid。查加载错误用 `framework_logs`，传 log_type=error。
 - 仅在要求修改时使用 `set_plugin_enabled` 或 `set_plugin_file_enabled`。file 使用返回的相对路径，切换入口文件会影响整个插件。`reload_plugin` 只适用于已启用插件。
 - `set_plugin_bot_binding` 的 appids 替换整个目录绑定，空数组清除绑定。保留无关机器人，修改后回读绑定及指令。该接入只提供运行管理，不能编辑源码。
+
+WebSocket 支持 watch_plugin 和 watch_errors。前者的 params.name 为插件目录名，后者返回全局错误摘要。完成排查后取消订阅。

@@ -39,12 +39,13 @@
 
 | 接入方式 | 适用客户端 | 如何连接 |
 | --- | --- | --- |
+| WebSocket（默认） | 可设置握手请求头的实时 AI 客户端 | 使用 Bearer 密钥连接 `/ws`，按需调用工具和订阅事件 |
 | MCP · Streamable HTTP | 支持远程 MCP 和 Bearer 请求头的客户端 | 签发令牌，复制客户端配置，连接 `/mcp` |
 | HTTP API | 能自行发起 HTTP 请求的 AI 或脚本 | 签发短期密钥，点击「复制给 AI」，私下发给可信客户端。直接用 Bearer 密钥请求 `/skills` |
 
-默认选择「短期密钥 · HTTP API」和「允许读写」，新密钥默认勾选全部 Skill。只需查询时改选「仅读取」。短期密钥从签发起计时，默认 1 小时，即使未连接也会到期。MCP 令牌从首次初始化起计时。每把凭据在首次接入时独立绑定出口 IP，重复使用不续期。
+默认选择「WebSocket · 实时接入」和「允许读写」，新密钥默认勾选全部 Skill。只需查询时改选「仅读取」。短期密钥从签发起计时，默认 1 小时，即使未连接也会到期。MCP 令牌从首次初始化起计时。每把凭据在首次接入时独立绑定出口 IP，重复使用不续期。
 
-「复制给 AI」会生成四行接入说明。未指定任务时，AI 只报告接入结果，并根据本次授权的 Skill 和权限说明能做哪些事。说明中含密钥，仅发给可信客户端。
+「复制给 AI」会生成当前协议的接入说明。未指定任务时，AI 只报告接入结果，并根据本次授权的 Skill 和权限说明能做哪些事。说明中含密钥，仅发给可信客户端。
 
 ### 密钥管理
 
@@ -52,12 +53,40 @@
 
 - **修改**可更改名称、有效小时数、权限及 Skill 范围。调整后的时长仍从原计时起点计算，修改权限立即生效。更新客户端工具列表后再继续任务。
 - **重新签发**可更换协议，并为该记录生成新密钥。旧令牌立即失效，新凭据重新绑定 IP，不影响其他记录。
-- **吊销**使该凭据及其会话失效，保留管理记录。**删除**同时移除记录。**全部吊销**和切换远程 HTTP 设置均影响所有有效密钥。已经执行的操作不会自动撤回。
+- **吊销**使该凭据及其会话失效，保留管理记录。**删除**同时移除记录。**全部吊销**和切换远程 HTTP / WS 设置均影响所有有效密钥。已经执行的操作不会自动撤回。
 - 2.4 起，密钥摘要和权限元数据保存在 `data/external_grants.json`，重启后按原到期时间继续生效。请保护该文件，不要分发到其他实例。工作台设置中停用 AI 开发能力会吊销全部密钥。试运行的源码只保存在内存中，重启后安装前需重新测试。
 
-每条记录都有「调用日志」入口，可查看时间、操作、协议、来源 IP、HTTP 状态、调用结果及耗时，支持筛选失败和翻页。日志保存在 `data/external_calls.sqlite3`，每把密钥最多 500 条。未能识别凭据的请求无法归属到具体密钥。不会记录密钥原文、参数、源码和响应正文。吊销或重签保留历史，删除密钥时清除相关日志。
+每条记录都有「调用日志」入口，可查看时间、操作、协议、来源 IP、状态码、调用结果及耗时，支持筛选失败和翻页。日志保存在 `data/external_calls.sqlite3`，每把密钥最多 500 条。未能识别凭据的请求无法归属到具体密钥。不会记录密钥原文、参数、源码和响应正文。吊销或重签保留历史，删除密钥时清除相关日志。
 
-重启后，HTTP 密钥和 MCP 令牌可以继续使用，IP 绑定和原到期时间保持不变。升级前签发的「旧版 HTTP」保留原规则，未兑换的仍可兑换一次，已兑换的继续使用原 `access_token`。如需可重复使用的密钥，在密钥管理中重新签发，旧凭据随即失效。「长期有效」的授权在主动吊销、重签或删除前没有固定到期时间。
+重启后，WS、HTTP 密钥和 MCP 令牌可以继续使用，IP 绑定和原到期时间保持不变。升级前签发的「旧版 HTTP」保留原规则，未兑换的仍可兑换一次，已兑换的继续使用原 `access_token`。如需可重复使用的密钥，在密钥管理中重新签发，旧凭据随即失效。「长期有效」的授权在主动吊销、重签或删除前没有固定到期时间。
+
+### 默认 WebSocket 接入
+
+新签发的 WebSocket 密钥在 WS 握手时使用，不与 HTTP、MCP 混用。选择支持自定义握手请求头的客户端，连接 `wss://bot.example.com/api/ext/aidev/external/ws`。请在握手请求头设置 `Authorization: Bearer <WS 密钥>`。不要将密钥放入 URL 或消息体。代理需支持 WebSocket 升级。已有 HTTP 或 MCP 客户端可继续使用原凭据。需要更换协议时，在管理面板重新签发。
+
+成功连接会收到 `ready`，其中包含授权 Skill、方法、到期时间、续传编号 `stream` 和订阅说明。每条请求用一帧 JSON 文本，`id` 是客户端在当前连接中用于匹配应答的整数或短字符串。按需发送以下消息。
+
+```json
+{"id":1,"method":"tools/list"}
+{"id":2,"method":"tools/call","params":{"name":"load_skill","arguments":{"skill_id":"plugin-development"}}}
+{"id":3,"method":"watch_task"}
+{"id":4,"method":"tools/call","params":{"name":"framework_status"}}
+```
+
+应答为 `type=response`，检查 `success`、`result` 和具体工具的运行结果。失败时查看 `status`、`error`。连接有 30 秒心跳，客户端需正常响应协议 Ping，也可发送 `{"id":5,"method":"ping"}`。HTTP、MCP、WS 共用同一套工具权限和执行锁。调用日志按密钥记录握手、工具调用与订阅，不保存消息正文。
+
+| method | 所需 Skill | 参数和事件范围 |
+| --- | --- | --- |
+| `subscribe_logs` | `framework-health` | 框架日志时间、来源与级别 |
+| `watch_errors` | `plugin-debug` | 错误时间、模块与来源等摘要 |
+| `subscribe_events` | `bot-diagnostics` | `params.appid` 指定已授权且在运行的机器人，仅发送事件类型等元数据 |
+| `watch_plugin` | `plugin-debug` | `params.name` 指定目录名，返回初始状态并推送加载、启停、处理器数量变化 |
+| `watch_task` | 当前密钥 | 仅跟踪本连接工具的开始、完成和失败，不读取面板对话 |
+| `unsubscribe` | 当前密钥 | `params.topic` 填要取消的订阅方法名，省略则全部取消 |
+
+同一流内每类订阅仅保留一个目标。只有具备全局机器人权限时才提供全局日志、错误和插件订阅。事件帧带有 `type=event`、`seq`、`topic` 和 `data`，不含原始聊天、工具参数或异常堆栈。响应与事件可能交错到达。
+
+已订阅的流断线后保留 120 秒、最近 200 条事件。客户端重新连接时携带原握手请求头，在原地址追加 `?stream=<流编号>&after=<最后收到的事件序号>`。未收到任何事件时用 0。按 seq 去重。收到 gap 提示时重新查询当前状态。流已过期、框架重启（关闭码 1001）或返回 409 时，先确认原连接已关闭，再新建连接并重新订阅。续传只补事件，不能自动重放操作。收到 401、403 或关闭码 4001 时停止并检查授权。每把密钥最多占用 4 条流，包含可续传的流。
 
 ### 连接 MCP 客户端
 
@@ -70,7 +99,7 @@
 
 服务端支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call` 和上述提示词方法。采用 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 单次 JSON 响应模式，支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`。无需额外端口和 MCP 依赖。不建立独立 SSE 流，已授权的 GET 或 DELETE 请求返回 405。
 
-外部 HTTP 和 MCP 不提供通用脚本、终端命令或工作区工具。工具执行前和结果返回前会核对授权，执行期间吊销密钥会阻止结果返回，无法撤回已发生的副作用。绑定特定机器人的接入不能修改全局配置、重载模块或执行其他全局写入。插件试运行和安装会运行宿主代码，请只向可信客户端授予这些权限。
+外部 WS、HTTP 和 MCP 均不提供通用脚本、终端命令或工作区工具。工具执行前和结果返回前会核对授权，执行期间吊销密钥会阻止结果返回，无法撤回已发生的副作用。绑定特定机器人的接入不能修改全局配置、重载模块或执行其他全局写入。插件试运行和安装会运行宿主代码，请只向可信客户端授予这些权限。
 
 ### 修改框架与插件配置
 
@@ -152,11 +181,11 @@ MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具
 
 框架启用代理令牌后，所有代理接入都必须通过同机验证。单一地址、代理令牌或可信来源缺失时，兑换和会话调用会返回 HTTP 403。代理日志应省略 `X-Elaina-Proxy-Token`，该令牌也应留在代理与框架之间。
 
-在接入窗口开启「允许远程明文 HTTP 接入」后，也可以使用可达的 HTTP 地址。HTTP 会明文传输凭据和数据，公网请用 HTTPS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
+在接入窗口开启「允许远程明文 HTTP / WS 接入」后，也可以使用可达的 HTTP 或 WS 地址。明文连接会暴露凭据和数据，公网请用 HTTPS 或 WSS。代理日志应省略 `Authorization` 请求头和凭据响应正文。[OWASP REST API 安全指南](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#https)
 
 ### 接口参考
 
-签发请求可使用 `{"label":"工作电脑","hours":2,"protocol":"mcp","read_only":true,"skill_ids":["framework-health","plugin-debug"]}`。省略接入方式和权限时默认为 HTTP 短期密钥和允许读写，省略时长默认为 1 小时，显式传 `hours: 0` 表示长期有效。新建时省略 `skill_ids` 会选中全部场景，修改时省略则保留原范围，空数组和未知名称会被拒绝。
+签发请求可使用 `{"label":"工作电脑","hours":2,"protocol":"mcp","read_only":true,"skill_ids":["framework-health","plugin-debug"]}`。省略接入方式和权限时默认为 WS 短期密钥和允许读写。protocol 可选 ws、http、mcp，省略时长默认为 1 小时，显式传 `hours: 0` 表示长期有效。新建时省略 `skill_ids` 会选中全部场景，修改时省略则保留原范围，空数组和未知名称会被拒绝。
 
 只授权插件开发、试运行与安装时，可提交 `{"hours":1,"protocol":"http","read_only":false,"skill_ids":["plugin-development"]}`。切勿将插件目录作为签发参数。`secure_delivery` 表示此密钥是否有试运行与安装权限。
 
@@ -173,6 +202,7 @@ MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具
 | `DELETE /access?all=1` | 吊销全部有效凭据 | 框架面板登录 |
 | `POST /mcp` | 处理 MCP JSON-RPC 请求及通知 | `Authorization: Bearer <MCP 令牌>` |
 | `POST /session` | 兼容旧客户端，可选。签发会话令牌，无需请求体 | `Authorization: Bearer <HTTP 密钥>` |
+| `GET /ws` | WebSocket 握手、工具调用和实时订阅 | `Authorization: Bearer <WS 密钥>` |
 | `GET /skills` | 获取已授权的 Skill 目录，附加 `?skill_id=plugin-development` 可直接读取该指南 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `GET /tools` | 获取 OpenAI function 工具描述与参数定义 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `GET /interfaces` | 列出当前框架后台路由、对应的外部工具及各路由的适用范围 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |

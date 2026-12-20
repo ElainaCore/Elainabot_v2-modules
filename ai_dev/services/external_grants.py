@@ -40,7 +40,7 @@ class Grant:
 
     @property
     def expires_at(self):
-        start = self.created_at if self.reusable_http else self.activated_at
+        start = self.created_at if self.reusable_http or self.protocol == "ws" else self.activated_at
         if start is not None and self.hours:
             return start + self.hours * 3600
         return None
@@ -104,9 +104,9 @@ class GrantStore:
         self.records = records
 
     def issue(self, settings, previous=None):
-        """签发可复用的 HTTP 密钥或 MCP 令牌，仅本次向管理端返回原文。"""
+        """签发可复用的 WS、HTTP 密钥或 MCP 令牌，仅本次向管理端返回原文。"""
         grant_id = previous.grant_id if previous else secrets.token_hex(12)
-        prefix = "eadm" if settings["protocol"] == "mcp" else "eadk"
+        prefix = {"ws": "eadw", "mcp": "eadm", "http": "eadk"}[settings["protocol"]]
         key = f"{prefix}_{secrets.token_urlsafe(32)}"
         http = settings["protocol"] == "http"
         grant = Grant(
@@ -150,8 +150,8 @@ class GrantStore:
             if not secrets.compare_digest(record.token_digest, candidate):
                 continue
             expected = (
-                "mcp"
-                if record.protocol == "mcp"
+                record.protocol
+                if record.protocol in ("mcp", "ws")
                 else ("session" if record.client_ip else "pairing")
             )
             if expected == credential and record.active:

@@ -10,3 +10,5 @@ metadata:
 1. 对照 `get_bot_statistics` 的收发量和 pending，按需用 `recent_logs` 查询 log_type=message 并传 appid，观察 direction。
 2. 用 `get_bot_settings` 核对 maintenance.enabled、non_at_message.enabled、忽略规则和 message 选项。记录原值。
 3. 用户要求更改时，`set_bot_setting` 一次仅传一个已返回的 key 和布尔 value。启停用 `set_bot_enabled`。同步异常也可能已保存，先重新查询开关与连接状态。
+
+在 WebSocket 中用 subscribe_events 订阅指定机器人的事件类型，params 传 appid。完成诊断后用 unsubscribe 取消。

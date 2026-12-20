@@ -11,3 +11,5 @@ metadata:
 - 加载问题对照 `framework_version`、`framework_dependencies` 和 `list_web_pages`。面板未注册时说明缺少哪项证据。
 - 异常排查先用 `recent_logs`，传 `log_type=error` 且省略 appid。需要追溯时用 `framework_logs`，按 page 和 size 翻页，按时间、模块、等级归纳。这里只提供元数据，不能据此编造堆栈或错误正文。
 - 只有排查后台登录量时才读 `panel_login_statistics`，汇总数字无法识别具体访客。
+
+需要持续查看框架日志时，WebSocket 客户端可订阅 subscribe_logs。只请求一次巡检时无需保持订阅。

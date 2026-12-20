@@ -20,8 +20,8 @@ from .web import routes as webpanel
 __module_meta__ = {
     "name": "AI 开发助手",
     "author": "冷曦",
-    "description": "AI 开发工作台、框架插件开发、外部 AI 的 MCP 与 HTTP 接入及场景 Skills",
-    "version": "2.8.1",
+    "description": "AI 开发工作台、框架插件开发、外部 AI 的 WebSocket、MCP 与 HTTP 接入及场景 Skills",
+    "version": "2.9.0",
     "github": "https://github.com/ElainaCore/Elainabot_v2-modules",
 }
 

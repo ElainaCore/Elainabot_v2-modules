@@ -26,14 +26,14 @@ from ..services import external_tools
 from ..services.external_development import DELIVERY_SKILLS, PluginDelivery
 from ..services.external_grants import Grant, GrantStore, digest
 from ..services.external_skills import AccessScope, available_skills
-from . import mcp
+from . import external_ws, mcp
 
 _PREFIX = "/api/ext/aidev/external"
 _MAX_BODY = 16 * 1024
 _MAX_CALL_BODY = 768 * 1024
-_BEARER = re.compile(r"(?i:Bearer) (ead[ksm]_[A-Za-z0-9_-]{43})", re.ASCII)
+_BEARER = re.compile(r"(?i:Bearer) (ead[ksmw]_[A-Za-z0-9_-]{43})", re.ASCII)
 _HEADERS = {"Cache-Control": "no-store"}
-_TRANSPORT_ERROR = "请使用 HTTPS，或由管理员在受信任的网络中开启 HTTP 接入。"
+_TRANSPORT_ERROR = "请使用 WSS 或 HTTPS，或由管理员在受信任的网络中开启 HTTP / WS 接入。"
 _CLIENT_IP_ERROR = "无法确认客户端 IP。请检查反向代理或 CDN 的真实 IP 转发配置。"
 _PROXY_SECRET_ENV = "ELAINA_AI_DEV_PROXY_SECRET"
 _PROXY_TOKEN_HEADER = "X-Elaina-Proxy-Token"
@@ -64,11 +64,12 @@ _store = GrantStore()
 _scopes: dict[str, AccessScope] = {}
 _registered = False
 _call_lock = asyncio.Lock()
-_Credential = Literal["pairing", "session", "mcp"]
+_Credential = Literal["pairing", "session", "mcp", "ws"]
 
 
 def revoke() -> None:
     _store.revoke_all()
+    external_ws.invalidate()
     _scopes.clear()
 
 
@@ -305,6 +306,15 @@ def _reject_json_constant(value):
     raise ValueError(f"不支持的 JSON 常量: {value}")
 
 
+def _decode_object(text):
+    return json.loads(
+        text,
+        parse_constant=_reject_json_constant,
+        parse_float=_finite_float,
+        object_pairs_hook=_unique_object,
+    )
+
+
 async def _json_object(request: web.Request, limit=_MAX_BODY) -> dict:
     if request.content_type != "application/json":
         raise external_tools.OperationError("请提交 application/json 请求体", 415)
@@ -316,12 +326,7 @@ async def _json_object(request: web.Request, limit=_MAX_BODY) -> dict:
         if len(body) > limit:
             raise external_tools.OperationError("请求体过大", 413)
     try:
-        data = json.loads(
-            body.decode("utf-8"),
-            parse_constant=_reject_json_constant,
-            parse_float=_finite_float,
-            object_pairs_hook=_unique_object,
-        )
+        data = _decode_object(body.decode("utf-8"))
     except (ValueError, RecursionError):
         raise _InvalidJSON("无效的 JSON 请求体") from None
     if not isinstance(data, dict):
@@ -347,7 +352,10 @@ def _access_status(request: web.Request, selected=None) -> dict:
         "secure": secure,
         "network_address": _network_address(request),
         "skills": available_skills(),
-        "grants": [item.public() for item in records],
+        "grants": [
+            {**item.public(), "ws_connections": external_ws.connected(item.grant_id)}
+            for item in records
+        ],
         "unavailable_reason": reason,
         "state": "inactive",
         "grant_id": None,
@@ -397,8 +405,8 @@ def _settings(data, previous=None):
     hours = data.get("hours", previous.hours if previous else 1)
     if type(hours) is not int or not 0 <= hours <= 24:
         raise external_tools.OperationError("有效期为 1–24 小时的整数或 0（长期有效）")
-    protocol = data.get("protocol", previous.protocol if previous else "http")
-    if protocol not in ("http", "mcp"):
+    protocol = data.get("protocol", previous.protocol if previous else "ws")
+    if protocol not in ("ws", "http", "mcp"):
         raise external_tools.OperationError("不支持的接入方式")
     label = data.get("label", previous.label if previous else "")
     if not isinstance(label, str) or len(label) > 60 or not all(c.isprintable() for c in label):
@@ -429,6 +437,7 @@ def _lookup(grant_id):
 
 def _save(grant):
     _store.save(grant)
+    external_ws.invalidate(grant.grant_id)
     _scopes.pop(grant.grant_id, None)
 
 
@@ -438,6 +447,7 @@ async def _manage(request: web.Request, action: str) -> web.Response:
         old = None if action == "issue" else _lookup(data.get("grant_id"))
         if action == "delete":
             _store.delete(old.grant_id)
+            external_ws.invalidate(old.grant_id)
             _scopes.pop(old.grant_id, None)
             return _response(_access_status(request))
         if action == "revoke":
@@ -462,12 +472,13 @@ async def _manage(request: web.Request, action: str) -> web.Response:
                 _save(grant)
             return _response(_access_status(request, grant))
         grant, key = _store.issue(settings, old)
+        external_ws.invalidate(grant.grant_id)
         _scopes.pop(grant.grant_id, None)
         log.info(
             "管理员已签发外部 AI %s 凭据，只读=%s，%s",
             grant.protocol,
             grant.read_only,
-            ("签发" if grant.reusable_http else "接入") + f"后有效 {grant.hours} 小时"
+            ("签发" if grant.reusable_http or grant.protocol == "ws" else "接入") + f"后有效 {grant.hours} 小时"
             if grant.hours
             else "长期有效",
         )
@@ -800,6 +811,7 @@ _ROUTES = (
     ("POST", "/access/rotate", _rotate, True),
     ("POST", "/access/revoke", _revoke_one, True),
     ("POST", "/access/delete", _delete, True),
+    ("GET", "/ws", use_previous_bot_binding(external_ws.handle), False),
     ("POST", "/session", _audited(_exchange), False),
     ("GET", "/tools", _audited(_list_tools), False),
     ("GET", "/skills", _audited(_list_skills), False),
@@ -824,6 +836,7 @@ def start(*, version: str = "dev", data_dir=None) -> None:
 def stop() -> None:
     global _registered
     _registered = False
+    external_ws.invalidate()
     _scopes.clear()
     for method, path, _, _ in _ROUTES:
         unregister_route(method, _PREFIX + path)
