@@ -1,10 +1,12 @@
-# AI 开发助手
+# AI开发与框架管理
 
 开发执行模式可读写工作区、检查差异、运行测试并热重载插件；只读分析模式仅提供查询工具。
 
 ## 安装为模块
 
-在 ElainaBot v2 后台打开「插件市场 → 模块」，搜索 `ai_dev` 并安装。也可以将本仓库的 `ai_dev/` 目录放入框架的 `modules/`。安装后在「插件模块 → 模块」确认 AI 开发助手已启用。使用侧边栏「AI 开发」中的内置对话前，请启用 `ai_llm` 并配置模型。只使用外部 AI 时，可直接打开「外部接入」，无需配置本地模型。
+在「插件市场 → 模块」搜索「AI开发与框架管理」或 `ai_dev` 并安装。也可将本仓库的 `ai_dev/` 目录放入框架的 `modules/`。在「插件模块 → 模块」启用「AI开发与框架管理」后，从同名侧边栏入口打开页面。
+
+未安装 `ai_llm` 时，页面只显示「外部连接」。可直接签发和管理密钥、查看调用日志，无需安装本地模型服务。启用 `ai_llm` 并刷新页面后会显示完整工作台，配置模型即可使用内置对话。
 
 首次安装也可以在模块管理页上传 `ai_dev.zip`，文件名决定安装目录。**已有安装请先备份 `modules/ai_dev/data/`**。框架上传 ZIP 时会替换模块目录，升级后请在启用前恢复原有数据和配置。
 
@@ -33,23 +35,22 @@
 - 源码读取、搜索和测试优先复用已成功的结果。压缩后可重新读取需要的源码。文件或配置变更后重新验证。
 - 每个新用户请求单独跟踪执行进度，计划记录在会话事件中。
 
-## 外部 AI 接入
+## 外部连接
 
-在 AI 开发顶部「自动接口」左边点击「外部接入」，选择接入方式、权限和 **1–24 小时**有效期，或勾选「长期有效」。展开「授权范围」，只勾选本次需要的 Skill。未安装 `ai_llm` 时，可从提示页直接进入「外部接入」。
+点击「外部连接」。使用完整工作台时，入口位于顶部「自动接口」左侧。选择接入方式、权限和 **1–24 小时**有效期，或勾选「长期有效」。展开「授权范围」可调整本次需要的 Skill。
 
 | 接入方式 | 适用客户端 | 如何连接 |
 | --- | --- | --- |
-| WebSocket（默认） | 可设置握手请求头的实时 AI 客户端 | 使用 Bearer 密钥连接 `/ws`，按需调用工具和订阅事件 |
+| HTTP + WebSocket（默认） | 可发送 HTTP 请求的 AI 客户端 | 同一密钥先通过 HTTP 获取指南，再优先使用 WS。WS 无法建立时回退 HTTP |
 | MCP · Streamable HTTP | 支持远程 MCP 和 Bearer 请求头的客户端 | 签发令牌，复制客户端配置，连接 `/mcp` |
-| HTTP API | 能自行发起 HTTP 请求的 AI 或脚本 | 签发短期密钥，点击「复制给 AI」，私下发给可信客户端。直接用 Bearer 密钥请求 `/skills` |
 
-默认选择「WebSocket · 实时接入」和「允许读写」，新密钥默认勾选全部 Skill。只需查询时改选「仅读取」。短期密钥从签发起计时，默认 1 小时，即使未连接也会到期。MCP 令牌从首次初始化起计时。每把凭据在首次接入时独立绑定出口 IP，重复使用不续期。
+默认选择「HTTP + WebSocket」和「允许读写」，新密钥默认勾选全部 Skill。只需查询时改选「仅读取」。短期密钥从签发起计时，默认 1 小时，即使未连接也会到期。MCP 令牌从首次初始化起计时。每把凭据在首次接入时独立绑定出口 IP，重复使用不续期。
 
 「复制给 AI」会生成当前协议的接入说明。未指定任务时，AI 只报告接入结果，并根据本次授权的 Skill 和权限说明能做哪些事。说明中含密钥，仅发给可信客户端。
 
 ### 密钥管理
 
-「外部接入 → 密钥管理」展示所有凭据的名称、编号尾号、协议、权限、范围数量、状态、绑定 IP 和有效期。密钥原文只显示一次，关闭或切换页面前请先复制。
+「外部连接 → 密钥管理」展示所有凭据的名称、编号尾号、协议、权限、范围数量、状态、绑定 IP 和有效期。密钥原文只显示一次，关闭或切换页面前请先复制。
 
 - **修改**可更改名称、有效小时数、权限及 Skill 范围。调整后的时长仍从原计时起点计算，修改权限立即生效。更新客户端工具列表后再继续任务。
 - **重新签发**可更换协议，并为该记录生成新密钥。旧令牌立即失效，新凭据重新绑定 IP，不影响其他记录。
@@ -58,11 +59,16 @@
 
 每条记录都有「调用日志」入口，可查看时间、操作、协议、来源 IP、状态码、调用结果及耗时，支持筛选失败和翻页。日志保存在 `data/external_calls.sqlite3`，每把密钥最多 500 条。未能识别凭据的请求无法归属到具体密钥。不会记录密钥原文、参数、源码和响应正文。吊销或重签保留历史，删除密钥时清除相关日志。
 
-重启后，WS、HTTP 密钥和 MCP 令牌可以继续使用，IP 绑定和原到期时间保持不变。升级前签发的「旧版 HTTP」保留原规则，未兑换的仍可兑换一次，已兑换的继续使用原 `access_token`。如需可重复使用的密钥，在密钥管理中重新签发，旧凭据随即失效。「长期有效」的授权在主动吊销、重签或删除前没有固定到期时间。
+重启后，共用密钥和 MCP 令牌可以继续使用，IP 绑定和原到期时间保持不变。升级前签发的「旧版 HTTP」保留原规则，未兑换的仍可兑换一次，已兑换的继续使用原 `access_token`。如需可重复使用的密钥，在密钥管理中重新签发，旧凭据随即失效。「长期有效」的授权在主动吊销、重签或删除前没有固定到期时间。
 
-### 默认 WebSocket 接入
+### HTTP 首次连接与 WebSocket 回退
 
-新签发的 WebSocket 密钥在 WS 握手时使用，不与 HTTP、MCP 混用。选择支持自定义握手请求头的客户端，连接 `wss://bot.example.com/api/ext/aidev/external/ws`。请在握手请求头设置 `Authorization: Bearer <WS 密钥>`。不要将密钥放入 URL 或消息体。代理需支持 WebSocket 升级。已有 HTTP 或 MCP 客户端可继续使用原凭据。需要更换协议时，在管理面板重新签发。
+1. 首次使用 HTTP GET /skills，按需附加 ?skill_id=名称。通过请求头传 Authorization: Bearer <共用密钥>。目录和单个指南都包含 instructions、websocket 和 http_fallback。无需额外兑换令牌或重复读取指南。
+2. 使用原请求的主机和端口，将路径替换成 websocket.path，协议按 websocket.schemes 从 http 切换为 ws、从 https 切换为 wss。握手复用原 Authorization 请求头，保持相同的出口 IP。不得将密钥写入 URL、消息体或转发给其他主机。代理需支持 WebSocket 升级。
+3. 外部客户端优先通过 WS 调用工具。若客户端不支持 WS 或网络、代理导致握手失败，使用原密钥向 http_fallback.tools 发 GET，向 http_fallback.call 发 POST。只有 WS 支持实时订阅。HTTP 不会自动把第三方客户端切换为 WS。
+4. 收到 401、403 或关闭码 4001 时停止并检查授权。遇到限流或工具报错时不要切换协议重试。无法确定写入结果时先查询当前状态，禁止自动重放。
+
+原有可复用 HTTP 密钥和 2.9.0 的 WS 密钥均可使用两种协议，无需重新签发。旧版 WS 客户端仍可直连。MCP 令牌和旧版换票会话维持原协议。
 
 成功连接会收到 `ready`，其中包含授权 Skill、方法、到期时间、续传编号 `stream` 和订阅说明。每条请求用一帧 JSON 文本，`id` 是客户端在当前连接中用于匹配应答的整数或短字符串。按需发送以下消息。
 
@@ -87,6 +93,63 @@
 同一流内每类订阅仅保留一个目标。只有具备全局机器人权限时才提供全局日志、错误和插件订阅。事件帧带有 `type=event`、`seq`、`topic` 和 `data`，不含原始聊天、工具参数或异常堆栈。响应与事件可能交错到达。
 
 已订阅的流断线后保留 120 秒、最近 200 条事件。客户端重新连接时携带原握手请求头，在原地址追加 `?stream=<流编号>&after=<最后收到的事件序号>`。未收到任何事件时用 0。按 seq 去重。收到 gap 提示时重新查询当前状态。流已过期、框架重启（关闭码 1001）或返回 409 时，先确认原连接已关闭，再新建连接并重新订阅。续传只补事件，不能自动重放操作。收到 401、403 或关闭码 4001 时停止并检查授权。每把密钥最多占用 4 条流，包含可续传的流。
+
+<details>
+<summary>外部客户端示例：先读 Skill，再优先通过 WS 列出工具</summary>
+
+以下示例使用 Python 3.11+ 和 aiohttp。向 list_tools 传入客户端的 ClientSession、面板给出的完整 Skill 地址和密钥。仅在握手阶段遇到连接故障或返回允许回退的状态码时改用 HTTP。鉴权失败、证书错误和已发送请求的异常均交由调用方处理。
+
+```python
+import asyncio
+import aiohttp
+from yarl import URL
+
+async def connect(client, skills_url, key):
+    url = URL(skills_url)
+    headers = {"Authorization": "Bearer " + key}
+    async with client.get(url, headers=headers, allow_redirects=False) as response:
+        if response.status != 200:
+            raise RuntimeError(f"读取 Skill 失败，HTTP {response.status}")
+        info = await response.json()
+    ws = info["websocket"]
+    target = url.with_path(ws["path"]).with_scheme(ws["schemes"][url.scheme])
+    try:
+        async with asyncio.timeout(8):
+            socket = await client.ws_connect(target, headers=headers)
+    except aiohttp.WSServerHandshakeError as error:
+        if error.status not in info["http_fallback"]["handshake_statuses"]:
+            raise
+    except (aiohttp.ClientSSLError, aiohttp.ServerFingerprintMismatch):
+        raise
+    except (TimeoutError, aiohttp.ClientConnectionError):
+        pass
+    else:
+        return info, socket
+    return info, None
+
+async def list_tools(client, skills_url, key):
+    info, socket = await connect(client, skills_url, key)
+    if socket is None:
+        url = URL(skills_url).with_path(info["http_fallback"]["tools"])
+        async with client.get(url, headers={"Authorization": "Bearer " + key},
+                              allow_redirects=False) as response:
+            if response.status != 200:
+                raise RuntimeError(f"读取工具失败，HTTP {response.status}")
+            return (await response.json())["tools"]
+    try:
+        ready = await socket.receive_json(timeout=8)
+        if ready["type"] != "ready":
+            raise RuntimeError("没有收到 ready")
+        await socket.send_json({"id": 1, "method": "tools/list"})
+        reply = await socket.receive_json(timeout=8)
+        if reply["id"] != 1 or not reply["success"]:
+            raise RuntimeError("读取工具失败")
+        return reply["result"]["tools"]
+    finally:
+        await socket.close()
+```
+
+</details>
 
 ### 连接 MCP 客户端
 
@@ -185,7 +248,7 @@ MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具
 
 ### 接口参考
 
-签发请求可使用 `{"label":"工作电脑","hours":2,"protocol":"mcp","read_only":true,"skill_ids":["framework-health","plugin-debug"]}`。省略接入方式和权限时默认为 WS 短期密钥和允许读写。protocol 可选 ws、http、mcp，省略时长默认为 1 小时，显式传 `hours: 0` 表示长期有效。新建时省略 `skill_ids` 会选中全部场景，修改时省略则保留原范围，空数组和未知名称会被拒绝。
+签发请求可使用 `{"label":"工作电脑","hours":2,"protocol":"mcp","read_only":true,"skill_ids":["framework-health","plugin-debug"]}`。省略接入方式和权限时默认为 HTTP + WS 共用短期密钥和允许读写。protocol 取 http 或 mcp，旧参数 ws 按 http 处理。省略时长默认为 1 小时，显式传 `hours: 0` 表示长期有效。新建时省略 `skill_ids` 会选中全部场景，修改时省略则保留原范围，空数组和未知名称会被拒绝。
 
 只授权插件开发、试运行与安装时，可提交 `{"hours":1,"protocol":"http","read_only":false,"skill_ids":["plugin-development"]}`。切勿将插件目录作为签发参数。`secure_delivery` 表示此密钥是否有试运行与安装权限。
 
@@ -202,7 +265,7 @@ MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具
 | `DELETE /access?all=1` | 吊销全部有效凭据 | 框架面板登录 |
 | `POST /mcp` | 处理 MCP JSON-RPC 请求及通知 | `Authorization: Bearer <MCP 令牌>` |
 | `POST /session` | 兼容旧客户端，可选。签发会话令牌，无需请求体 | `Authorization: Bearer <HTTP 密钥>` |
-| `GET /ws` | WebSocket 握手、工具调用和实时订阅 | `Authorization: Bearer <WS 密钥>` |
+| `GET /ws` | WebSocket 握手、工具调用和实时订阅 | `Authorization: Bearer <共用密钥>` |
 | `GET /skills` | 获取已授权的 Skill 目录，附加 `?skill_id=plugin-development` 可直接读取该指南 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `GET /tools` | 获取 OpenAI function 工具描述与参数定义 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `GET /interfaces` | 列出当前框架后台路由、对应的外部工具及各路由的适用范围 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
@@ -212,7 +275,7 @@ MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具
 
 兼容接口 `POST /session` 仍返回 `access_token`、`version`、`skill_ids`、`skills_path` 和 `call_path`。单选时附带 `skill.instructions`。对可复用密钥重新申请会话会替换上一枚会话令牌，密钥仍可用，到期时间不变。
 
-下例假设客户端已从凭据库取出密钥。根据任务读取所需指南，按需查询工具参数。
+以下示例演示首次请求和 WS 无法连接时的 HTTP 调用。客户端已经从凭据库取出密钥。
 
 ```sh
 BASE=https://bot.example.com:8443/api/ext/aidev/external

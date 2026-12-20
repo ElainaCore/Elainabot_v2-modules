@@ -1,4 +1,4 @@
-"""ElainaBot AI 开发模块的 Web 工作台与外部接入生命周期。"""
+"""ElainaBot AI开发与框架管理模块的工作台与外部连接。"""
 
 import asyncio
 import os
@@ -18,10 +18,10 @@ from .web import external
 from .web import routes as webpanel
 
 __module_meta__ = {
-    "name": "AI 开发助手",
+    "name": "AI开发与框架管理",
     "author": "冷曦",
-    "description": "AI 开发工作台、框架插件开发、外部 AI 的 WebSocket、MCP 与 HTTP 接入及场景 Skills",
-    "version": "2.9.0",
+    "description": "支持插件开发、框架管理和通过 WebSocket、MCP、HTTP 连接外部 AI。内置对话需启用 AI LLM。",
+    "version": "2.10.0",
     "github": "https://github.com/ElainaCore/Elainabot_v2-modules",
 }
 
@@ -107,7 +107,7 @@ async def setup(ctx):
         try:
             register_page(
                 key=_PAGE_KEY,
-                label="AI 开发",
+                label=__module_meta__["name"],
                 source="module",
                 source_name=MODULE_NAME,
                 icon=_ICON,
@@ -124,7 +124,7 @@ async def setup(ctx):
         except BaseException:
             await teardown()
             raise
-    log.info("AI 开发助手模块已启用")
+    log.info("%s模块已启用", __module_meta__["name"])
 
 
 async def teardown():

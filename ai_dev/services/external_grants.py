@@ -40,7 +40,7 @@ class Grant:
 
     @property
     def expires_at(self):
-        start = self.created_at if self.reusable_http or self.protocol == "ws" else self.activated_at
+        start = self.created_at if self.reusable_http else self.activated_at
         if start is not None and self.hours:
             return start + self.hours * 3600
         return None
@@ -87,6 +87,11 @@ class GrantStore:
         if self.path and self.path.exists():
             for data in json.loads(self.path.read_text(encoding="utf-8")):
                 record = Grant(**data)
+                if record.protocol == "ws":
+                    # 2.9.0 的 WS 密钥也可直接读取 HTTP 目录。仅移动原摘要，不重签或重置绑定。
+                    record = replace(
+                        record, protocol="http", http_key_digest=record.token_digest, token_digest=""
+                    )
                 self.records[record.grant_id] = record
 
     def commit(self, records):
@@ -104,9 +109,9 @@ class GrantStore:
         self.records = records
 
     def issue(self, settings, previous=None):
-        """签发可复用的 WS、HTTP 密钥或 MCP 令牌，仅本次向管理端返回原文。"""
+        """签发 HTTP 和 WS 共用的密钥，或独立的 MCP 令牌。"""
         grant_id = previous.grant_id if previous else secrets.token_hex(12)
-        prefix = {"ws": "eadw", "mcp": "eadm", "http": "eadk"}[settings["protocol"]]
+        prefix = {"mcp": "eadm", "http": "eadk"}[settings["protocol"]]
         key = f"{prefix}_{secrets.token_urlsafe(32)}"
         http = settings["protocol"] == "http"
         grant = Grant(
@@ -141,7 +146,7 @@ class GrantStore:
         candidate = digest(token)
         for record in self.records.values():
             if (
-                credential in ("pairing", "session")
+                credential in ("pairing", "session", "ws")
                 and record.reusable_http
                 and secrets.compare_digest(record.http_key_digest, candidate)
                 and record.active
@@ -150,8 +155,8 @@ class GrantStore:
             if not secrets.compare_digest(record.token_digest, candidate):
                 continue
             expected = (
-                record.protocol
-                if record.protocol in ("mcp", "ws")
+                "mcp"
+                if record.protocol == "mcp"
                 else ("session" if record.client_ip else "pairing")
             )
             if expected == credential and record.active:

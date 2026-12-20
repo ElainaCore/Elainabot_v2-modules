@@ -466,6 +466,13 @@ async def handle(request):
     client_ip = api._client_ip(request)
     if not client_ip:
         return api._response({"error": api._CLIENT_IP_ERROR}, 403)
+    # 新签发密钥先通过 HTTP 绑定 IP。兼容 2.9.0 已复制的 WS 直连指令。
+    if grant.client_ip is None and not request.headers["Authorization"].split()[
+        1
+    ].startswith("eadw_"):
+        return api._response(
+            {"error": "首次连接请先用同一密钥 GET " + api._PREFIX + "/skills"}, 409
+        )
     store = api._store
     scope = api._scope(grant)
     grant_id = grant.grant_id
@@ -525,6 +532,7 @@ async def handle(request):
                     },
                     "subscribe": "method 填可用订阅名。subscribe_events 传 params.appid，watch_plugin 传 params.name，其他订阅无参数。watch_task 只跟踪本流的工具执行。unsubscribe 可传 params.topic。",
                     "resume": "以相同凭据连接原地址并附加 ?stream=流编号&after=最后收到的事件序号。gap 为真或返回 409 时先核对实际状态，勿重放写入。",
+                    "fallback": "网络中断无法重连时，用原密钥通过 原接口目录下的 HTTP GET tools、POST call 继续新请求。先核对未完成操作，勿重放写入。遇 401、403 或关闭码 4001 立即停止。",
                 },
                 **await scope.list_skills(),
             }

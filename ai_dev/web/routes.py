@@ -293,7 +293,7 @@ def _content_text(content):
 async def _post_chat(request: web.Request):
     if not _registered or not aiconfig.enabled():
         return web.json_response(
-            {"success": False, "error": "AI 开发助手已停用"}, status=503
+            {"success": False, "error": "「AI开发与框架管理」已停用"}, status=503
         )
     if request.content_length and request.content_length > _MAX_CHAT_BODY_BYTES:
         return web.json_response({"success": False, "error": "请求体过大"}, status=413)
@@ -366,7 +366,7 @@ async def _post_chat(request: web.Request):
     store = _store()
     sess = await asyncio.to_thread(store.ensure_session, sid)
     if not _registered or not aiconfig.enabled():
-        return web.json_response({"success": False, "error": "AI 开发助手已停用"}, status=503)
+        return web.json_response({"success": False, "error": "「AI开发与框架管理」已停用"}, status=503)
     sid = sess["id"]
     current = _jobs().get(sid)
     if current and request_id and current.get("request_id") == request_id:
