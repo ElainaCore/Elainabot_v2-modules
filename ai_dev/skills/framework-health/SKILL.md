@@ -4,6 +4,10 @@ description: 检查 ElainaBot 在线状态、资源占用、依赖和错误时�
 metadata:
   title: 框架巡检
   tools: framework_status framework_metrics framework_dependencies framework_version list_web_pages framework_logs recent_logs panel_login_statistics
+  workflow: workflows/incident.yaml
+  resources:
+    examples/errors.json: 读取第一页错误元数据
+    templates/incident.md: 带证据范围的巡检记录
 ---
 
 仅询问框架概况时，调用一次 `framework_status`，报告机器人、插件、指令和运行模块数量后结束。问及系统资源时再补一次 `framework_metrics`。注册数量不能证明每个机器人都在线。用户未要求诊断时，不查日志、源码或依赖，不执行测试或变更。

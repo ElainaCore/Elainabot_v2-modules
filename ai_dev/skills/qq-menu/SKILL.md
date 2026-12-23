@@ -3,7 +3,11 @@ name: qq-menu
 description: 检查、备份或调整 QQ 全局菜单和指令面板，包括关联对象和批量变更。
 metadata:
   title: QQ 菜单与指令面板
+  read_only_description: 查询并导出全局菜单、指令面板和关联对象。
   tools: list_bots get_qq_menu set_qq_menu list_qq_panels create_qq_panel get_qq_panel update_qq_panel delete_qq_panel update_qq_panel_targets export_qq_menu_panels import_qq_menu_panels save_qq_panel_changes
+  workflow: workflows/panel-targets.yaml
+  resources:
+    examples/group-panels.json: 首批群聊面板的只读查询，替换 appid
 ---
 
 从 `list_bots` 确定 appid。全局菜单用 `get_qq_menu`，面板按 scope（c2c、group、channel、dm）调用 `list_qq_panels`，按 cursor 翻页。用 `get_qq_panel` 复核 panel_id。

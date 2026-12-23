@@ -4,6 +4,9 @@ description: 按关键词或请求方法查找框架接口，识别当前密钥�
 metadata:
   title: 框架接口与权限查询
   tools: search_interfaces
+  workflow: workflows/mapping.yaml
+  resources:
+    examples/lookup.json: 查找当前授权可用的插件查询接口
 ---
 
 ## 查找功能

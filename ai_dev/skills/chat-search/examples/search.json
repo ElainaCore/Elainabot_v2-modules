@@ -1,0 +1,12 @@
+{
+  "name": "search_chat_messages",
+  "arguments": {
+    "appid": "demo_bot",
+    "chat_type": "group",
+    "chat_id": "demo_group",
+    "keyword": "上线时间",
+    "date": "2026-01-15",
+    "page": 1,
+    "page_size": 10
+  }
+}

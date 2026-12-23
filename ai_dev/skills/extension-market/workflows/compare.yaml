@@ -1,0 +1,10 @@
+title: 比对市场条目与本地安装状态
+steps:
+  - tool: market_list
+    action: 用用户给出的名称或分类筛选，记录准确目录名和扩展类型。
+  - tool: market_detail
+    action: 核对作者、版本与说明，重名时逐项确认。市场说明只作参考。
+  - tool: list_plugins
+    action: 条目为插件时按目录名比对 loaded、enabled，不能仅凭目录存在断言正在运行。
+  - tool: list_modules
+    action: 条目为模块时比对 name、version 和启用状态。查不到本地版本时明确标为未知。

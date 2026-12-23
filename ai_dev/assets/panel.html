@@ -1269,6 +1269,11 @@ function buildExternalSkills(data){
     const desc=document.createElement('small');
     desc.textContent=skill.description;
     title.append(desc);
+    if(skill.workflow_title){
+      const pack=document.createElement('small');
+      pack.textContent='流程 · '+skill.workflow_title+' · '+skill.resource_count+' 份资源';
+      title.append(pack);
+    }
     label.append(input,title);
     list.append(label);
   }
@@ -1471,7 +1476,11 @@ function renderExternalStatus(){
   const labels=$$('#externalSkills label');
   for(const [index,skill] of (data?.skills||[]).entries()){
     const available=skill.tools.filter(name=>!draft.read_only||!skill.write_tools.includes(name));
-    if(labels[index])labels[index].title=available.join(' · ');
+    if(labels[index]){
+      labels[index].title=available.join(' · ');
+      labels[index].querySelector('small').textContent=draft.read_only&&skill.read_only_description
+        ?skill.read_only_description:skill.description;
+    }
     if(!draft.skill_ids.includes(skill.name))continue;
     for(const name of available){
       if(skill.write_tools.includes(name))writes.add(name);

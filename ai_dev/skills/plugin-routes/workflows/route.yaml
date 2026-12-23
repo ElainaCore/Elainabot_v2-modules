@@ -1,0 +1,8 @@
+title: 确认插件路由归属并核验响应
+steps:
+  - tool: list_plugin_routes
+    action: 用目录名和方法筛选，按 total 翻页。核对 owner、method 和 path，未查到时停止，不猜测路由。
+  - tool: list_plugin_routes
+    action: 有多个候选时用 keyword 缩小范围。核对 auth、callable 和 reason，无法调用时报告原因。
+  - tool: call_plugin_route
+    action: 仅在用户要求且路由可调用时传入实参。结合 status、ok 和业务字段判断，正文省略或超时时先查业务结果。

@@ -1,0 +1,9 @@
+{
+  "name": "list_plugin_routes",
+  "arguments": {
+    "plugin": "ping_demo",
+    "method": "GET",
+    "keyword": "ping",
+    "page": 1
+  }
+}

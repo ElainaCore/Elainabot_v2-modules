@@ -1,0 +1,9 @@
+{
+  "name": "search_interfaces",
+  "arguments": {
+    "keyword": "plugin",
+    "method": "GET",
+    "callable_only": true,
+    "page": 1
+  }
+}

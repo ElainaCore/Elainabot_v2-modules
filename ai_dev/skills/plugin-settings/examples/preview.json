@@ -1,0 +1,12 @@
+{
+  "name": "update_plugin_config",
+  "arguments": {
+    "name": "hello_demo",
+    "file": "data/config.yaml",
+    "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+    "changes": {
+      "/reply/enabled": true
+    },
+    "preview": true
+  }
+}

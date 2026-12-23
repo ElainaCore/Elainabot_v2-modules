@@ -1,0 +1,8 @@
+title: 解释接口为何不可调用
+steps:
+  - tool: search_interfaces
+    action: 按关键词、请求方法和 callable_only=true 查询，结果非空时核对 tools，按需翻页。
+  - tool: search_interfaces
+    action: 没有可用工具时去掉 callable_only，按路径关键词重查并读取 reason。仅有工具名称时尝试改用功能路径片段。
+  - tool: search_interfaces
+    action: 仍未命中且请求方法不确定时移除 method。报告没有匹配项或具体限制，插件自行注册的路由另查插件注册表。

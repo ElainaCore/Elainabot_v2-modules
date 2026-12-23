@@ -579,14 +579,20 @@ async def _list_skills(request: web.Request) -> web.Response:
     grant = _authorize(request, "session")
     if isinstance(grant, web.Response):
         return grant
+    if "resource" in request.query and "skill_id" not in request.query:
+        return _response({"error": "读取资源需要指定 skill_id"}, 400)
+    scope = _scope(grant)
     if "skill_id" in request.query:
         key = request.query["skill_id"]
-        if key not in _scope(grant).skills:
+        if key not in scope.skills:
             return _response({"error": "此 Skill 不在当前授权范围内，请查看本次授权目录"}, 404)
         request["external_operation"] = "GET /skills · " + key
-        result = {"skill": await _scope(grant).load_skill(key)}
+        try:
+            result = {"skill": await scope.load_skill(key, request.query.get("resource"))}
+        except external_tools.OperationError as error:
+            return _response({"error": str(error)}, error.status)
     else:
-        result = await _scope(grant).list_skills()
+        result = await scope.list_skills()
     # 旧版换票产生的会话令牌仍限 HTTP。目录和单个 Skill 都返回相同的连接指南。
     shared = grant.reusable_http and _authenticated(request, "ws") is grant
     instructions = (
@@ -615,7 +621,8 @@ async def _list_skills(request: web.Request) -> web.Response:
             "鉴权失败、限流或工具报错不得换协议重试。"
         )
     instructions += (
-        "HTTP 同目录 GET skills?skill_id=名称 读取指南，GET tools 查参数，"
+        "HTTP 同目录 GET skills?skill_id=名称 读取能力包，按需附加 &resource=资源路径 读取单个文件。"
+        "WS 或 HTTP 调用 load_skill 时可传 skill_id 和可选的 resource。GET tools 查全部工具参数，"
         'POST call 提交 JSON {"name":"工具名","arguments":{}}。'
     )
     return _response({**result, "expires_at": grant.expires_at, "instructions": instructions})
@@ -725,6 +732,8 @@ async def _mcp(request: web.Request) -> web.Response:
         "tools/call",
         "prompts/list",
         "prompts/get",
+        "resources/list",
+        "resources/read",
     ):
         request["external_operation"] = method
         params = data.get("params")

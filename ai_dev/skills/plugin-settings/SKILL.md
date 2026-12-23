@@ -3,7 +3,12 @@ name: plugin-settings
 description: 查找插件 YAML 或 JSON 配置，读取可修改字段，预览并保存修改，核对新值与生效条件。
 metadata:
   title: 插件配置
+  read_only_description: 查找插件配置文件，读取可见字段、当前值和版本。
   tools: list_plugins list_plugin_configs get_plugin_config update_plugin_config
+  workflow: workflows/toggle.yaml
+  resources:
+    examples/preview.json: 预览配置开关，替换目录、文件、版本和字段
+    resources/pointers.md: 含斜线、波浪号和数组下标的字段路径
 ---
 
 ## 定位文件
@@ -14,11 +19,7 @@ metadata:
 
 ## 修改与核验
 
-仅在用户指定修改目标时调用 update_plugin_config，使用刚读取的 revision。示例需替换成实际插件、版本和字段。
-
-```json
-{"name":"hello_demo","file":"data/config.yaml","revision":"读取返回的版本摘要","changes":{"/reply/enabled":true,"/rules/0/limit":5},"preview":true}
-```
+仅在用户指定修改目标时调用 update_plugin_config。按 `examples/preview.json` 替换实际插件、文件、刚读取的 revision 和字段。若路径含转义字符或数组下标，可查 `resources/pointers.md`。
 
 每次可改 1–32 个已有标量，保持原类型。preview 为 true 时只校验和展示差异。已明确授权且改动明确时可直接保存，省略 preview 或设为 false。无变化无需重写。若版本冲突，先重新读取，对比原值，避免覆盖他人修改。
 

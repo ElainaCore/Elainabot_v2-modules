@@ -1,0 +1,4 @@
+- handled 为真但 matched 为假时，检查权限拦截、事件类型和指令格式。以 matched 判断处理器是否执行。
+- matched 为真而 reply_contains 未满足时，核对 replies 中捕获的文本。仅有媒体或模板回复时，文本断言可能不适用。
+- 负例用 expect_match=false。若意外命中，查看该例的 handlers 确认处理器。
+- 对比两次测试时保留 revision、scene 和 as_owner。源码或身份不同的结果不能直接归因于场景变化。

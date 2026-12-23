@@ -1,0 +1,11 @@
+{
+  "name": "query_bot_data",
+  "arguments": {
+    "appid": "demo_bot",
+    "table": "group_members",
+    "lookup": "demo_group",
+    "search": "demo_user",
+    "page_size": 10,
+    "page": 1
+  }
+}

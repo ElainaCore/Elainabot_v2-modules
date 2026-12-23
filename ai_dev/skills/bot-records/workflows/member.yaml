@@ -1,0 +1,10 @@
+title: 核对一条群成员记录
+steps:
+  - tool: list_bots
+    action: 从已启动的机器人中确定 appid。
+  - tool: list_bot_data_tables
+    action: 确认 group_members 的前两列为 group_id 和 user_id。
+  - tool: query_bot_data
+    action: 用群 OpenID 作 lookup，以用户 OpenID 缩小搜索，再逐行精确比对两列。未找到时按 has_more 翻页。
+  - tool: delete_bot_data_row
+    action: 仅应明确删除请求，唯一匹配后把 user_id 传给 member_id。执行一次，按原组合键复查。

@@ -4,6 +4,10 @@ description: 按机器人生成日报、活跃排行、群事件概览和多日�
 metadata:
   title: 运营统计
   tools: list_bots get_bot_statistics get_statistics statistics_dates
+  workflow: workflows/weekly.yaml
+  resources:
+    examples/week.json: 最近七日趋势查询，替换 appid
+    templates/trend.md: 含数据覆盖范围的趋势简报
 ---
 
 从 `list_bots` 选定 appid。今天的消息收发与活跃量用 `get_bot_statistics`，pending 为真时注明数据可能尚未写完。

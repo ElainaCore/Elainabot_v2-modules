@@ -1,0 +1,10 @@
+title: 汇总七日趋势与指定日期明细
+steps:
+  - tool: list_bots
+    action: 选择同一个 appid 作为趋势与明细的统计对象。
+  - tool: statistics_dates
+    action: 检查目标日期是否可选，缺失日期单独标注，不补零。
+  - tool: get_statistics
+    action: 查询近期趋势用 view=chart 和 days=7，不传 day。历史区间按需要单独查每日数据。
+  - tool: get_statistics
+    action: 需要解释某日波动时，用 day 搭配 summary、active 或 events，比较相同口径并标注未完整日期。

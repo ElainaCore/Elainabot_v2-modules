@@ -3,7 +3,12 @@ name: plugin-routes
 description: 查找运行中插件注册的 HTTP 路由，核对归属、权限与参数，调用已开放的插件接口并验证响应。
 metadata:
   title: 插件路由查询与调用
+  read_only_description: 列出已注册的插件路由，核对归属、认证要求和不可调用原因。
   tools: list_plugin_routes call_plugin_route
+  workflow: workflows/route.yaml
+  resources:
+    examples/routes.json: 筛选指定插件的 GET 路由
+    resources/response.md: 区分路由调用结果与业务结果
 ---
 
 ## 先查注册表

@@ -1,0 +1,8 @@
+{
+  "name": "get_statistics",
+  "arguments": {
+    "appid": "demo_bot",
+    "view": "chart",
+    "days": 7
+  }
+}

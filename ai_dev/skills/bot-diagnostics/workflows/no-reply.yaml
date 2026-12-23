@@ -1,0 +1,14 @@
+title: 定位收不到消息或没有回复的环节
+steps:
+  - tool: list_bots
+    action: 按 appid 确认开关和运行状态。未启动时跳过需要在线实例的查询，先说明当前状态。
+  - tool: get_robot_info
+    action: 已运行时核对 connected 和连接方式。尚未连接时先定位连接问题。
+  - tool: get_bot_statistics
+    action: 对照 received_messages、sent_messages 和 pending。累计数不能证明某次指令已处理。
+  - tool: recent_logs
+    action: 需要确认时序时，用 message 和同一 appid 对照目标时段的方向。
+  - tool: get_bot_settings
+    action: 有接收但未回复时检查维护模式、非艾特规则和默认回复开关，记录命中的条件。
+  - tool: set_bot_setting
+    action: 只有用户指定更改某个开关时才提交该布尔值。随后回读设置，请用同类消息验证。

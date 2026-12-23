@@ -1,0 +1,8 @@
+title: 用当前磁盘源码验证指令匹配与回复
+steps:
+  - tool: get_plugin_details
+    action: 目录名已知时直接检查 loaded、enabled 和 entry。未知时先用 list_plugins 识别目标。
+  - tool: list_handlers
+    action: 核对指令格式和权限，按业务准备正常输入、边界输入和不应命中的输入。只读时报告已知状态。
+  - tool: test_existing_plugin
+    action: 用户授权测试可信代码后，按实际场景提交 1–8 例。对照 matched、replies、errors 和 revision，标明模拟测试的覆盖范围。

@@ -3,7 +3,11 @@ name: plugin-debug
 description: 排查插件未加载、指令不响应和机器人绑定问题，按要求启停、重载或调整绑定。
 metadata:
   title: 插件与指令排查
+  read_only_description: 排查插件加载、处理器注册和机器人绑定问题。
   tools: list_plugins list_bots get_plugin_details list_handlers list_plugin_config_files get_plugin_bot_bindings framework_logs set_plugin_enabled set_plugin_file_enabled reload_plugin set_plugin_bot_binding
+  workflow: workflows/command.yaml
+  resources:
+    templates/command.md: 区分加载、匹配和绑定问题的排查记录
 ---
 
 用 `list_plugins` 检查 loaded、enabled，再按准确目录名调用 `get_plugin_details`。核对 entry 和 files，每次最多列出 200 个文件。`list_plugin_config_files` 只列文件名。需要查看或修改配置时，使用 plugin-settings 指南和对应的配置工具。

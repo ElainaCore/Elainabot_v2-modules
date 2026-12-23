@@ -1,0 +1,8 @@
+{
+  "name": "list_qq_panels",
+  "arguments": {
+    "appid": "demo_bot",
+    "scope": "group",
+    "limit": 10
+  }
+}

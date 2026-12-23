@@ -3,7 +3,11 @@ name: bot-diagnostics
 description: 排查机器人离线、无法回复或非艾特消息被忽略，按要求调整单个机器人的开关。
 metadata:
   title: 机器人连接与配置
+  read_only_description: 核对机器人连接状态、收发统计和配置开关，定位无法回复的环节。
   tools: list_bots get_robot_info get_bot_settings get_bot_statistics recent_logs set_bot_enabled set_bot_setting
+  workflow: workflows/no-reply.yaml
+  resources:
+    resources/signals.md: 连接、日志与开关的判读表
 ---
 
 通过 `list_bots` 以字符串 appid 锁定目标，区分 enabled、running 和 connection_status。已配置但未启动时先核实开关，连接成功后再调用 `get_robot_info`。

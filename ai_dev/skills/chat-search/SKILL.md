@@ -4,6 +4,9 @@ description: 按会话、日期、关键词或消息 ID 检索本地 QQ 历史�
 metadata:
   title: 聊天记录检索
   tools: list_bots list_chats get_chat_history get_qq_message search_chat_messages get_nicknames
+  workflow: workflows/context.yaml
+  resources:
+    examples/search.json: 单日群聊关键词查询，替换机器人、群和日期
 ---
 
 从 `list_bots` 获取 appid。调用 `list_chats`，群聊传 chat_type=group，私聊传 user，按 search 缩小候选。同名会话用 OpenID 区分，indexing 为真时提示索引尚未完整。

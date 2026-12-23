@@ -1,0 +1,12 @@
+title: 定位原消息并核对回复结果
+steps:
+  - tool: list_bots
+    action: 确定发信机器人和运行状态，保留字符串 appid。
+  - tool: list_chats
+    action: 确认用户指定的收件人和会话 OpenID。私聊检索用 user，发送用 private。
+  - tool: get_chat_history
+    action: 需要定位原消息时在目标会话取少量历史。不要把当前最新消息误当作用户指定的旧消息。
+  - tool: get_qq_message
+    action: 已有消息 ID 时直接复核会话、日期和撤回状态。目标不明确时停止。
+  - tool: send_qq_message
+    action: 只对明确获准的收件人和内容执行一次。记录返回的 message_id，超时时先查同会话历史。

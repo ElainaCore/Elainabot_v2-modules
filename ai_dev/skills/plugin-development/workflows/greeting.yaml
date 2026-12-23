@@ -1,0 +1,12 @@
+title: 编写文本指令并按权限验证
+steps:
+  - tool: read_dev_doc
+    action: 需要确认框架用法时读取 ai 或相关专题。简单指令可直接改写资源中的 main.py 模板。
+  - tool: check_plugin
+    action: 传入完整 files，检查 syntax_ok、文件清单和 revision。仅需源码时交付代码和静态检查结果。
+  - tool: test_plugin
+    action: 仅对获准运行的可信代码使用新 target 和完整文件。用例覆盖正常输入、缺参和不匹配，核对实际回复及 errors。
+  - tool: install_plugin
+    action: 仅在用户明确要求安装且测试通过时传试运行返回的 revision。目标变化或结果不明时先核对状态。
+  - tool: plugin_delivery_status
+    action: 安装后确认目录、版本、加载状态和处理器数。分别报告静态检查、模拟结果和线上状态。

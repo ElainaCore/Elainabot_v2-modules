@@ -1,0 +1,10 @@
+title: 按异常时段追踪错误来源
+steps:
+  - tool: framework_status
+    action: 记录组件数量。只问运行概况时直接答复，后续步骤仅用于用户要求的异常排查。
+  - tool: recent_logs
+    action: 以 error 查询全局错误，不传 appid。按时间和来源定位第一条相关异常。
+  - tool: framework_logs
+    action: 近期记录未覆盖目标时段时按页追溯，覆盖目标时段或没有更多记录时停止。
+  - tool: framework_metrics
+    action: 仅在异常涉及资源时记录线程数和内存，并标注采样时间。缺少多次采样时保留趋势判断。

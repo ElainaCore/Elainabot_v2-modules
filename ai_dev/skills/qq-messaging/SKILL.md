@@ -3,7 +3,11 @@ name: qq-messaging
 description: 向指定群聊或私聊发送、回复、引用消息，或撤回已明确定位的 QQ 消息。
 metadata:
   title: QQ 发送与撤回
+  read_only_description: 核对收件会话、原消息与撤回状态。只读时无法发送或撤回。
   tools: list_bots list_chats get_chat_history get_qq_message send_qq_message send_qq_image send_qq_attachment recall_qq_message
+  workflow: workflows/reply.yaml
+  resources:
+    resources/message-ids.md: 区分回复、引用和撤回使用的标识
 ---
 
 从 `list_bots` 确认 appid，用 `list_chats` 确认目标 OpenID。查询和撤回用 chat_type=group 或 user、chat_id。发送用 target_type=group 或 private、target_id。核对用户指定的收件人和内容再执行。

@@ -1,0 +1,12 @@
+title: 检查 ZIP 并按权限交付
+steps:
+  - tool: check_plugin_zip
+    action: 用原始 ZIP 的标准 Base64 做静态检查。核对 syntax_ok、files 和 revision。只读任务到此结束。
+  - tool: test_plugin_zip
+    action: 获准试运行可信代码后，使用同一 ZIP、新目录和用例。任一用例失败时停止安装。
+  - tool: install_plugin
+    action: 仅在明确要求安装、目标一致且试运行通过时传入同一授权最近通过的 revision。
+  - tool: plugin_delivery_status
+    action: 安装后或结果不明时，核对 target、tested_revision、installed_by_grant、loaded 和 enabled。
+  - tool: test_installed_plugin
+    action: 获准复测且插件已加载时，复用原用例，对照 snapshot_revision 和 live_status 报告结果。

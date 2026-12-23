@@ -160,7 +160,7 @@ async def list_tools(client, skills_url, key):
 
 可先让 AI「使用框架巡检 Skill，只读检查在线状态与最近的错误来源」。若客户端只支持工具，调用 `list_skills` 查看目录，再向 `load_skill` 传入 `{"skill_id":"framework-health"}`。支持 MCP 提示词的客户端也可从 `prompts/list` 选取同名指南，通过 `prompts/get` 获取内容。
 
-服务端支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call` 和上述提示词方法。采用 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 单次 JSON 响应模式，支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`。无需额外端口和 MCP 依赖。不建立独立 SSE 流，已授权的 GET 或 DELETE 请求返回 405。
+服务端支持 `initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/read` 和上述提示词方法。采用 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 单次 JSON 响应模式，支持协议版本 `2025-11-25`、`2025-06-18`、`2025-03-26`。无需额外端口和 MCP 依赖。不建立独立 SSE 流，已授权的 GET 或 DELETE 请求返回 405。
 
 外部 WS、HTTP 和 MCP 均不提供通用脚本、终端命令或工作区工具。工具执行前和结果返回前会核对授权，执行期间吊销密钥会阻止结果返回，无法撤回已发生的副作用。绑定特定机器人的接入不能修改全局配置、重载模块或执行其他全局写入。插件试运行和安装会运行宿主代码，请只向可信客户端授予这些权限。
 
@@ -174,7 +174,7 @@ async def list_tools(client, skills_url, key):
 
 ### Skill 与权限
 
-MCP 负责发现和调用工具。Skill 以 `skills/<名称>/SKILL.md` 保存场景说明、工具清单与核验步骤。这里使用模块自带的指南，中央 AI LLM 中的私有 Skill、其他 MCP 服务器及工作区源码工具均不对外发布。
+每个外部 Skill 都有一份操作指南、一条场景工作流、按本次授权提供的工具定义和配套资源。在「外部连接 → 授权范围」可查看每个场景的流程名称和资源数量。工作台的任务指南、中央 AI LLM 私有 Skill 和工作区工具继续独立管理。
 
 | 场景 | Skill 名称 |
 | --- | --- |
@@ -190,9 +190,36 @@ MCP 负责发现和调用工具。Skill 以 `skills/<名称>/SKILL.md` 保存场
 
 服务端仅开放所选场景包含的工具，始终保留 `framework_status`、`list_skills`、`load_skill`。默认「允许读写」，请只勾选本次需要的 Skill。仅读取时仍能查询所选范围内的聊天或资料。发消息、删除、重启等操作会在授权范围内直接执行。
 
+#### 按需读取能力包
+
+1. 调用 `list_skills` 查看授权目录、`workflow_title` 和 `resource_count`。已知名称时可直接加载。
+2. 向 `load_skill` 传 `{"skill_id":"plugin-development"}`。原有的 `instructions` 和 `tools` 保持可用。`workflow.steps` 给出每一步的工具和适用条件，`tool_schemas` 提供参数、必填项和 `read_only` 标记，`resources` 只列文件索引。
+3. 需要源码时再读取模板。以下 JSON 可用作 HTTP `POST /call` 的请求体，也可用作 WebSocket 或 MCP `tools/call` 的 `params`。
+
+```json
+{"name":"load_skill","arguments":{"skill_id":"plugin-development","resource":"templates/main.py.txt"}}
+```
+
+将结果中的 `content` 作为 `main.py` 改写。把 `resource` 换成 `templates/cases.json` 可取得三条配套用例，解析 JSON 文本后传入测试工具的 `cases`。HTTP 也可用 `GET /skills?skill_id=plugin-development&resource=templates/main.py.txt` 读取 `skill.content`。MCP 客户端可用 `resources/list` 发现资源，再将返回的 `uri` 原样传给 `resources/read`，从 `contents[0].text` 取正文。
+
+工作流供客户端按目标选用，加载时不会执行步骤。只读授权会过滤写入步骤和写工具。资源中的示例参数需要按实际目标替换，举例提及的操作仍受当前授权限制。使用插件交付包的 `tools/zip_request.py` 时，在客户端本地执行 `python tools/zip_request.py 插件.zip` 即可生成静态检查请求。脚本只输出 JSON，提交前确认 ZIP 不含凭据和运行数据。
+
+#### 维护能力包
+
+以 [框架巡检](skills/framework-health/SKILL.md) 为例，在 `SKILL.md` 的 `metadata` 下声明工具、工作流和资源。原有仅声明 `title`、`tools` 的指南仍可加载。
+
+| 声明 | 用途 |
+| --- | --- |
+| `tools` | 用空格列出已注册的工具名。工具参数从当前授权的实际工具生成，插件交付能力沿用原有独立授权 |
+| `read_only_description` | 可选。当前场景只有查询工具时，使用这段说明展示可用能力 |
+| `workflow` | 指向 `workflows/*.yaml`，由 `title` 和有序的 `steps` 组成。每步包含 `tool` 和 `action`，工具必须属于该 Skill |
+| `resources` | 将相对路径映射到用途说明。参考资料、模板、示例分别放在 `resources/`、`templates/`、`examples/`，支持 Markdown、JSON 和纯文本。本地 Python 辅助脚本放在 `tools/` |
+
+模块加载时校验并缓存声明的文件。单个工作流或资源限 64 KiB，使用 UTF-8。请求只在授权范围内匹配已登记的路径或 URI，服务端不会导入或执行资源脚本。修改文件后需重新加载模块。
+
 ### 让外部 AI 开发和测试插件
 
-只需编写代码时，选择「仅读取」并勾选「插件开发与文档」。通过 `list_dev_docs` 查询 14 个文档主题，`read_dev_doc` 传 `{"doc_id":"ai"}` 读取本机的 `docs/AI.md`，用 `next_line` 作为下一页的 `start_line`。若框架未附带文档，`load_skill` 传 `{"skill_id":"plugin-development"}` 仍能取得内置模板和测试说明。静态检查 `check_plugin` 可以检查路径和语法，不会导入插件。
+只需编写代码时，选择「仅读取」并勾选「插件开发与文档」。通过 `list_dev_docs` 查询 14 个文档主题，`read_dev_doc` 传 `{"doc_id":"ai"}` 读取本机的 `docs/AI.md`，用 `next_line` 作为下一页的 `start_line`。若框架未附带文档，`load_skill` 传 `{"skill_id":"plugin-development"}` 仍能取得模板索引和测试说明。静态检查 `check_plugin` 可以检查路径和语法，不会导入插件。
 
 测试与安装需要「允许读写」密钥，勾选「插件开发与文档」或「插件上传与安装」。AI 在试运行请求中传 `target` 自选目录名，例如 `hello_demo`。名称以小写字母开头，最多 48 个小写字母、数字和下划线。禁止覆盖现有目录。同一把密钥可先后交付多个新插件，每次只保留最近一次试运行的源码。绑定特定机器人的 AI 开发助手不能安装全局插件。新密钥的插件权限与签发地址无关。已有密钥在管理页勾选所需 Skill 并保存后生效。
 
@@ -266,7 +293,7 @@ MCP 使用 `tools/call`，HTTP 使用 `POST /call`，两者共用相同的工具
 | `POST /mcp` | 处理 MCP JSON-RPC 请求及通知 | `Authorization: Bearer <MCP 令牌>` |
 | `POST /session` | 兼容旧客户端，可选。签发会话令牌，无需请求体 | `Authorization: Bearer <HTTP 密钥>` |
 | `GET /ws` | WebSocket 握手、工具调用和实时订阅 | `Authorization: Bearer <共用密钥>` |
-| `GET /skills` | 获取已授权的 Skill 目录，附加 `?skill_id=plugin-development` 可直接读取该指南 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
+| `GET /skills` | 获取已授权的 Skill 目录，用 `skill_id` 读取能力包，另传 `resource` 读取单个资源 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `GET /tools` | 获取 OpenAI function 工具描述与参数定义 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `GET /interfaces` | 列出当前框架后台路由、对应的外部工具及各路由的适用范围 | `Authorization: Bearer <HTTP 密钥或会话令牌>` |
 | `POST /call` | 执行 `{"name":"工具名","arguments":{...}}` | `Authorization: Bearer <HTTP 密钥或会话令牌>` |

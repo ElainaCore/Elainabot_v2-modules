@@ -1,0 +1,11 @@
+{
+  "name": "update_framework_settings",
+  "arguments": {
+    "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+    "changes": {
+      "statistics.schedule_hour": 3,
+      "statistics.schedule_minute": 30
+    },
+    "preview": true
+  }
+}

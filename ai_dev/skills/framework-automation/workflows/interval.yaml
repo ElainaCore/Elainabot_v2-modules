@@ -1,0 +1,8 @@
+title: 核对自动检查间隔与依赖策略
+steps:
+  - tool: get_framework_automation
+    action: 核对间隔上下限和当前秒数，同时记录自动更新与依赖安装开关。若只查询或值相同，到此结束。
+  - tool: update_framework_automation
+    action: 按用户要求把间隔换算为整数秒，仅预览 auto_update.interval_seconds。确认差异符合授权后才保存，版本冲突时重新核对。
+  - tool: get_framework_automation
+    action: 保存后核对间隔和两个开关。若自动更新关闭，说明新间隔不会主动启用检查。

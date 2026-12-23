@@ -1,0 +1,10 @@
+title: 排查模块启用后面板缺失
+steps:
+  - tool: list_modules
+    action: 通过 display_name 找到 name，分别核对当前 enabled 和持久化 persist_enabled。
+  - tool: list_web_pages
+    action: 对照 source、source_name 和 key，确认预期页面是否已注册。
+  - tool: framework_logs
+    action: 未注册时按 error 查询相应时间段的加载错误。没有错误元数据时不能断定模块未提供页面。
+  - tool: reload_module
+    action: 只有用户要求重载已启用的其他模块时才执行。完成后重新核对运行状态与页面注册。

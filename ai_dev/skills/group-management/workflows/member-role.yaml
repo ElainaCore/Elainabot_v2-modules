@@ -1,0 +1,12 @@
+title: 核实指定成员的群角色与操作权限
+steps:
+  - tool: list_bots
+    action: 选择有权查看目标群的机器人，保留 appid。
+  - tool: list_chats
+    action: 以 group 定位群 OpenID。重名时以目标标识区分。
+  - tool: list_group_members
+    action: 在已记录成员中匹配 user_id。昵称不唯一或没有确切 ID 时停止成员操作。
+  - tool: get_group_roles
+    action: 只传待查 user_ids，核对目标角色和机器人管理员状态。仅查询时返回核实结果。
+  - tool: mute_group_member
+    action: 仅在权限允许、用户已指定成员和时长时执行一次。以接口结果报告，超时未确认时不重复提交。

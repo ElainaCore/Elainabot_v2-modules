@@ -1,0 +1,10 @@
+title: 核对布尔字段与配置版本
+steps:
+  - tool: list_plugin_configs
+    action: 按真实目录名选择返回的配置文件。无匹配时停止，不猜其他路径。
+  - tool: get_plugin_config
+    action: 核对字段的 JSON Pointer 和原类型，记录 revision。目标不可见或值已符合要求时停止。
+  - tool: update_plugin_config
+    action: 用原路径、布尔值和刚读取的 revision 预览。范围正确并获准保存时再正式提交，冲突时回读。
+  - tool: get_plugin_config
+    action: 仅在提交后复查字段和版本。区分已保存和运行时已生效，记录可用于恢复的原值。

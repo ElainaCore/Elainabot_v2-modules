@@ -1,0 +1,12 @@
+title: 核对面板与关联对象
+steps:
+  - tool: list_bots
+    action: 确定目标 appid，避免在同名机器人之间误选。
+  - tool: list_qq_panels
+    action: 按实际 scope 查询并沿 cursor 翻页，锁定唯一 panel_id。
+  - tool: get_qq_panel
+    action: 核实面板和命令内容。只查询时返回必要信息，省略无关 OpenID。
+  - tool: export_qq_menu_panels
+    action: 需要变更时先保留原配置，核对原有关联与用户要求的差异。
+  - tool: update_qq_panel_targets
+    action: 仅按明确要求增加或移除指定对象，传 add 或 del 和对应 OpenID。回读面板与导出结果，确认无关关联未变。

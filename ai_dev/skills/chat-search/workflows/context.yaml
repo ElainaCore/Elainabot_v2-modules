@@ -1,0 +1,12 @@
+title: 查找关键词并补齐上下文
+steps:
+  - tool: list_bots
+    action: 确定记录所属机器人，保留字符串 appid。
+  - tool: list_chats
+    action: 按群聊或私聊搜索，核实 chat_id。索引构建中未命中时注明范围不完整。
+  - tool: search_chat_messages
+    action: 在同一会话按单日查询，跨日请求逐日处理。记录命中时间、ID 和撤回状态。
+  - tool: get_chat_history
+    action: 从目标日期附近向前翻页，用同一会话中的命中记录定位上下文，达到所需窗口即停止。
+  - tool: get_nicknames
+    action: 仅在需要区分发言者时解析命中用户，输出必要片段和检索范围。

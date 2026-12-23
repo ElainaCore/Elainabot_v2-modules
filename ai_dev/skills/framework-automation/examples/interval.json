@@ -1,0 +1,10 @@
+{
+  "name": "update_framework_automation",
+  "arguments": {
+    "revision": "0000000000000000000000000000000000000000000000000000000000000000",
+    "changes": {
+      "auto_update.interval_seconds": 1800
+    },
+    "preview": true
+  }
+}

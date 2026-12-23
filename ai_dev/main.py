@@ -21,7 +21,7 @@ __module_meta__ = {
     "name": "AI开发与框架管理",
     "author": "冷曦",
     "description": "支持插件开发、框架管理和通过 WebSocket、MCP、HTTP 连接外部 AI。内置对话需启用 AI LLM。",
-    "version": "2.10.0",
+    "version": "2.10.1",
     "github": "https://github.com/ElainaCore/Elainabot_v2-modules",
 }
 

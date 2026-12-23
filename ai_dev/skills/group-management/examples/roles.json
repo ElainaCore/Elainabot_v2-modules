@@ -1,0 +1,10 @@
+{
+  "name": "get_group_roles",
+  "arguments": {
+    "appid": "demo_bot",
+    "group_id": "demo_group",
+    "user_ids": [
+      "demo_user"
+    ]
+  }
+}

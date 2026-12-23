@@ -3,10 +3,18 @@ name: plugin-delivery
 description: 通过 WebSocket、HTTP 或 MCP 将外部源码、ZIP 传给 ElainaBot，模拟测试，按测试版本安装并验证加载状态。
 metadata:
   title: 插件上传与安装
+  read_only_description: 静态检查插件源码或 ZIP 的路径和语法。本次不能试运行或安装。
   tools: check_plugin check_plugin_zip
+  workflow: workflows/zip.yaml
+  resources:
+    tools/zip_request.py: 在本地将 ZIP 编码为 check_plugin_zip 请求，不联网
+    resources/recovery.md: 超时、断线和重启后的交付判断
+    templates/cases.json: 插件测试指令的正反例，按上传插件改写
 ---
 
 ## 上传与测试
+
+需要生成 ZIP 请求时，可在本地运行 `python tools/zip_request.py 插件.zip`，将输出的 JSON 用作 HTTP 请求体或 WS、MCP 的 params。脚本只编码文件，提交前自行核对包内内容。需要模拟指令时按本次插件改写 `templates/cases.json`。断线后按 `resources/recovery.md` 核对交付状态。
 
 1. 先看本次工具列表。WebSocket 收到 ready 后用 tools/list，上传、测试、安装均用 tools/call，params 传 name 和 arguments。按 id 匹配响应，断线后先查安装状态，不自动重放请求。HTTP 用 POST /call，MCP 用 tools/call。只查语法时调用 check_plugin 或 check_plugin_zip。没有 test_plugin 时只交付检查结果。
 2. 传源码时，test_plugin 的 files 是包含 path、content 的对象数组。传 ZIP 时，用 test_plugin_zip 把 files 替换为 archive_base64。直接对 ZIP 字节做标准 Base64 编码，去掉换行，不传本地路径、URL 或 data 前缀。两种格式选一种即可，无需重复上传。
@@ -14,11 +22,7 @@ metadata:
 
 ## 安装与验收
 
-以下为 test_plugin_zip 参数示意，替换 archive_base64 并按实际功能填写用例。
-
-```json
-{"target":"ping_demo","archive_base64":"替换成完整编码","cases":[{"text":"插件测试","reply_contains":"测试插件运行正常！"},{"text":"无关输入","expect_match":false}]}
-```
+调用 test_plugin_zip 时复用已检查过的 archive_base64，在 arguments 中补充 target 和 cases。只做静态检查时无需准备目录和用例。
 
 只试运行用户已授权的可信代码。模拟进程仍可读写文件和访问网络。检查 passed、cases、errors、handlers、routes。省略 cases 仅测加载和卸载，失败时修复后重传完整文件。
 

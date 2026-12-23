@@ -1,0 +1,8 @@
+title: 核对统计调度时间与生效条件
+steps:
+  - tool: get_framework_settings
+    action: 按服务器时区换算目标小时和分钟，核对 settings、limits 和 protected。只查询时到此结束。
+  - tool: update_framework_settings
+    action: 修改时带上本次 revision，将有变化的小时和分钟一起预览。预览符合用户要求后才能按授权保存。
+  - tool: get_framework_settings
+    action: 仅在提交后回读两项。记录保存结果和 restart_required，未授权重启时说明待生效条件。

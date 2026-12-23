@@ -1,0 +1,12 @@
+title: 定位某个机器人的指令为何未响应
+steps:
+  - tool: list_plugins
+    action: 按目录核对插件是否加载并启用。加载失败时优先查本次加载时段的日志。
+  - tool: get_plugin_details
+    action: 检查入口和相关处理器文件的启用状态。文件列表达到 200 项时可能未列全。
+  - tool: list_handlers
+    action: 核对命令是否注册，区分未注册和已注册但输入或权限不匹配。
+  - tool: get_plugin_bot_bindings
+    action: 仅当问题与机器人范围有关时查看该目录的绑定。没有全局权限时记录无法核实。
+  - tool: list_bots
+    action: 对照目标 appid 的连接状态和可用绑定，报告首个有证据的阻断条件。

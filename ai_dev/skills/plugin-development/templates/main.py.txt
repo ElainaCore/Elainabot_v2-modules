@@ -1,0 +1,10 @@
+from core.message.event import MESSAGE_TYPES
+from core.plugin.decorators import handler
+
+__plugin_meta__ = {"name": "问好", "version": "1.0.0"}
+
+
+@handler(r"^问好(?:\s+(.+))?$", name="问好", event_types=MESSAGE_TYPES)
+async def greet(event, match):
+    name = match.group(1)
+    await event.reply(f"你好，{name}！" if name else "请提供名字", msg_type=0)

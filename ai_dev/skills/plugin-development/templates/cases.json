@@ -1,0 +1,16 @@
+[
+  {
+    "text": "问好 小明",
+    "scene": "group",
+    "reply_contains": "你好，小明！"
+  },
+  {
+    "text": "问好",
+    "scene": "private",
+    "reply_contains": "请提供名字"
+  },
+  {
+    "text": "其他",
+    "expect_match": false
+  }
+]

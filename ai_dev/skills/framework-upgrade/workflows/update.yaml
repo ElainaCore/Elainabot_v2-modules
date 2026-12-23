@@ -1,0 +1,14 @@
+title: 核对候选版本并跟进升级
+steps:
+  - tool: framework_version
+    action: 记录当前版本和已有提交标识，便于升级后复核。
+  - tool: framework_update_environment
+    action: 确认部署方式和目录可写性。环境不适合原地更新时只报告限制。
+  - tool: check_framework_update
+    action: 核对候选提交。仅询问是否有更新时报告对比结果。
+  - tool: framework_update_progress
+    action: 启动前或中断后检查 is_updating。已有任务时只跟进，不重复启动。
+  - tool: start_framework_update
+    action: 仅在用户要求升级且无进行中任务时使用已核对的版本。未获重启授权时显式传 auto_restart=false。
+  - tool: framework_update_progress
+    action: 有升级任务时按间隔查看 stage、progress 和 is_updating。连接恢复后复查版本，无法核实时标记为待确认。

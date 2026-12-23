@@ -1,0 +1,11 @@
+[
+  {
+    "text": "插件测试",
+    "scene": "group",
+    "reply_contains": "测试插件运行正常！"
+  },
+  {
+    "text": "无关输入",
+    "expect_match": false
+  }
+]
