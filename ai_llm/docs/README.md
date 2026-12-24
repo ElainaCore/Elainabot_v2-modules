@@ -39,6 +39,35 @@ result = await service.complete(
 text = result['text']
 ```
 
+### 推理强度与模型加速
+
+从 1.7.0 起，在「概览 → 全局运行策略」选择推理强度和模型加速，点击「保存概览」。推理强度默认跟随模型（`auto`），模型加速默认关闭。已保存的档位保持不变。要单独调整一个接口，进入「模型服务 → 展开 → 高级设置」，修改后点击「保存接口」。
+
+- **推理强度**可选跟随模型（`auto`）、关闭（`none`）、`minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`。`auto` 省略思考参数。必须思考的模型在选择关闭时使用最低可选档位。提高强度可能增加延迟和消耗，推理 token 也可能占用输出预算。
+- **模型加速**可选标准（`default`）、Fast（`priority`）和 Ultra（`ultrafast`）。加速可能额外收费，与接口排序独立。标准档对 OpenAI 官方接口显式请求标准速度，普通兼容站不发送加速参数。Ultra 仅用于 GPT-6 Astra、6.1 Sol、6.2 Astra 和 6.2 Sol。其他支持加速的模型（含 6.3 Astra）尝试 Fast，实际速度和计费由服务商决定。[Fast](https://developers.openai.com/api/docs/guides/fast-mode) · [Ultra](https://developers.openai.com/api/docs/guides/ultrafast-mode) · [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+
+| 接口或模型 | 档位处理 |
+| --- | --- |
+| [OpenAI GPT-5、GPT-6、o 系列](https://developers.openai.com/api/docs/guides/reasoning) | Chat Completions 使用 `reasoning_effort`，Responses 使用 `reasoning.effort`。按版本限制可用范围。GPT-6.3 Astra 的最高档在 Responses 为 `max`，Chat 为 `xhigh`。 |
+| [DeepSeek Flash、V4](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/) | 支持关闭、低、高、最高。`minimal` 对应 `low`，`medium` 和 `xhigh` 对应 `high`。Chat 使用 `thinking.type` 和强度参数，Responses 仅用 `reasoning.effort`。 |
+| [智谱 GLM](https://docs.z.ai/api-reference/llm/chat-completion) | 4.5–4.7、5 和 5.1 只控制思考开关。5.2 的 `none` 和 `minimal` 关闭思考，其余为高或最高。5.3 和 5.4 始终思考，选低、高或最高。5.2–5.4 的 `medium` 对应 `high`，`xhigh` 对应 `max`。 |
+| [Gemini](https://ai.google.dev/gemini-api/docs/openai) | 原生接口对 2.5 使用思考预算，对支持的 3 和 4 系列使用思考等级。OpenAI 兼容接口使用 `reasoning_effort`。支持加速的型号使用 Priority。 |
+| [千问](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions)、[Kimi](https://platform.kimi.com/docs/api/models-overview)、[Grok](https://docs.x.ai/developers/model-capabilities/text/reasoning)、[MiniMax](https://platform.minimax.io/docs/api-reference/text-openai-api) | 识别部分型号的开关和强度。例如 Qwen3.5 Plus 和 Kimi K2.6 使用开关，Qwen3.8 Max、Kimi K3、Grok 4.7、MiniMax M4 使用分级强度。 |
+
+接口类型选择「OpenAI 兼容 / 中转」时，请保留原始模型名。服务会识别带厂商前缀的模型名，并按 [OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens)、百炼和[硅基流动](https://docs.siliconflow.cn/docs/api/chat-completions-post)的域名适配参数。在百炼和硅基流动，对使用 `thinking_budget` 的千问混合思考模型，模块将从 `minimal` 到 `max` 的六档分别换算为 512、1024、4096、8192、16384、32768 token。
+
+普通兼容接口无法识别型号时跳过新增参数。模型自动切换后重新计算档位。上游返回 HTTP 400 或 422 并指明不支持的参数时，服务会移除对应参数再尝试，不会重新执行已完成的工具。图片生成、审核和批量测活不使用这两个设置。
+
+插件可在 `complete()`、`stream_complete()` 和 `run_agent()` 中单独指定 `reasoning_effort` 和 `service_tier`。调用参数优先于接口设置，接口的空值继承概览设置。例如只对本次调用提高推理强度，并保持标准速度。
+
+```python
+result = await service.complete(
+    messages=[{'role': 'user', 'content': '检查这份计划是否遗漏了依赖项。'}],
+    reasoning_effort='high',
+    service_tier='default',
+)
+```
+
 ### 交互请求的等待时间
 
 调用 `complete(..., model_timeout=30)` 可为本次调用的所有模型请求设置合计等待秒数。默认不设置，沿用每次请求的 `request_timeout`。工具执行时间独立计算。启用自动切换、未指定模型且有备选时，第一次请求最多使用剩余时间的 45%，上限 12 秒。限定等待时间的调用最多尝试两个候选。超时、连接失败、HTTP 429 或 5xx 的候选会在此类自动选择中降序 60 秒。指定接口、模型禁用列表和手选模型仍然有效。工具开始执行后不会切换模型重放操作。

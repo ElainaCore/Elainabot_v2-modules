@@ -10,7 +10,8 @@ from collections import deque
 
 
 _SENSITIVE_KEY = re.compile(
-    r'(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|cookie|secret|password)',
+    r'(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|cookie|secret|password'
+    r'|reasoning_content|reasoning_details|encrypted_content|thought_?signature|_response_output|_gemini_parts)',
     re.IGNORECASE,
 )
 _BEARER = re.compile(r'(?i)bearer\s+[a-z0-9._~+\-/=]{8,}')
@@ -41,6 +42,9 @@ def _redact_text(value: str) -> str:
 def _safe(value, depth: int = 0, *, include_content: bool = False, key: str = ''):
     if depth > 10:
         return '[depth limit]'
+    if key.casefold() in {'thinking', 'reasoning'} and not isinstance(value, dict):
+        # OpenRouter 等服务在响应里使用同名字符串字段返回推理内容。
+        return '********'
     if isinstance(value, dict):
         return {
             str(item_key): (
@@ -277,9 +281,10 @@ class InvocationAudit:
 
     def list(self, *, limit: int = 100, status: str = '', provider: str = '', search: str = '') -> list[dict]:
         """兼容旧版的限量日志列表。"""
-        return self.page(
+        items: list[dict] = self.page(
             page=1, page_size=limit, status=status, provider=provider, search=search,
         )['items']
+        return items
 
     def get(self, run_id: str) -> dict | None:
         value = self._find(run_id)

@@ -27,6 +27,7 @@ from .balance import BalanceReader
 from .audit import InvocationAudit
 from .runtime import AgentRuntime
 from .public_tools import PublicToolStore
+from .inference import DEFAULT_EFFORT, DEFAULT_TIER, apply_inference, normalize_inference, repair_parameters
 
 ToolHandler = Callable[[str, dict], Awaitable[dict] | dict]
 CompletionValidator = Callable[[str, list[dict]], str | None]
@@ -440,12 +441,18 @@ def _adapt_chat_payload(provider: dict, payload: dict) -> dict:
             result['max_completion_tokens'] = result.pop('max_tokens')
     if model.startswith(('o1', 'o3', 'o4', 'gpt-5', 'gpt-6')):
         result.pop('temperature', None)
+    if model.startswith(('glm-', 'kimi-k2.')) and result.get('tool_choice') == 'required':
+        result['tool_choice'] = 'auto'
     return result
 
 
 def _responses_payload(payload: dict) -> dict:
     items = []
     for message in payload.get('messages', []):
+        if message.get('role') == 'assistant' and message.get('_response_output'):
+            # store=False，工具续问必须按原顺序回传模型返回的推理和调用项。
+            items.extend(message['_response_output'])
+            continue
         if message.get('role') == 'tool':
             items.append({'type': 'function_call_output', 'call_id': message['tool_call_id'], 'output': _message_text(message.get('content'))})
             continue
@@ -473,6 +480,12 @@ def _responses_payload(payload: dict) -> dict:
               'max_output_tokens': payload.get('max_completion_tokens', payload.get('max_tokens'))}
     if 'temperature' in payload:
         result['temperature'] = payload['temperature']
+    if 'reasoning_effort' in payload:
+        result['reasoning'] = {'effort': payload['reasoning_effort']}
+    elif 'reasoning' in payload:
+        result['reasoning'] = payload['reasoning']
+    if 'service_tier' in payload:
+        result['service_tier'] = payload['service_tier']
     if payload.get('tools'):
         result['tools'] = [{'type': 'function', **tool['function']} for tool in payload['tools']]
         result['tool_choice'] = payload.get('tool_choice', 'auto')
@@ -488,7 +501,10 @@ def _responses_to_chat(data: dict) -> dict:
             calls.append({'id': item['call_id'], 'type': 'function', 'function': {
                 'name': item['name'], 'arguments': item.get('arguments', '{}')}})
     usage = data.get('usage') or {}
-    return {'choices': [{'message': {'role': 'assistant', 'content': ''.join(text), 'tool_calls': calls},
+    message: dict = {'role': 'assistant', 'content': ''.join(text), 'tool_calls': calls}
+    if calls and any(item.get('type') == 'reasoning' for item in data['output']):
+        message['_response_output'] = data['output']
+    return {'choices': [{'message': message,
                          'finish_reason': 'length' if data.get('status') == 'incomplete' else 'stop'}],
             'usage': {**usage, 'prompt_tokens': usage.get('input_tokens', 0), 'completion_tokens': usage.get('output_tokens', 0)}}
 
@@ -506,6 +522,12 @@ def _openai_to_gemini(payload: dict) -> dict:
             continue
         parts: list[dict[str, object]] = []
         if role == 'assistant':
+            if message.get('_gemini_parts'):
+                # 保留每个签名在原始分块中的位置，包括并行函数调用。
+                for call in message.get('tool_calls') or []:
+                    call_names[call['id']] = call['function']['name']
+                contents.append({'role': 'model', 'parts': message['_gemini_parts']})
+                continue
             text = _message_text(message.get('content'))
             if text:
                 parts.append({'text': text})
@@ -552,11 +574,14 @@ def _openai_to_gemini(payload: dict) -> dict:
     generation = {
         'temperature': payload.get('temperature'),
         'maxOutputTokens': payload.get('max_tokens', payload.get('max_completion_tokens')),
+        'thinkingConfig': payload.get('thinkingConfig'),
     }
     result: dict[str, object] = {
         'contents': contents or [{'role': 'user', 'parts': [{'text': ''}]}],
         'generationConfig': {key: value for key, value in generation.items() if value is not None},
     }
+    if 'service_tier' in payload:
+        result['serviceTier'] = payload['service_tier']
     if system_parts:
         result['systemInstruction'] = {'parts': system_parts}
     declarations = []
@@ -583,7 +608,7 @@ def _gemini_to_openai(payload: dict) -> dict:
     for part in parts:
         if not isinstance(part, dict):
             continue
-        if part.get('text') is not None:
+        if part.get('text') is not None and not part.get('thought'):
             text_parts.append(str(part.get('text') or ''))
         call = part.get('functionCall')
         if isinstance(call, dict) and call.get('name'):
@@ -598,6 +623,7 @@ def _gemini_to_openai(payload: dict) -> dict:
     message: dict[str, object] = {'role': 'assistant', 'content': ''.join(text_parts)}
     if tool_calls:
         message['tool_calls'] = tool_calls
+        message['_gemini_parts'] = parts
     return {
         'choices': [{'index': 0, 'message': message, 'finish_reason': 'tool_calls' if tool_calls else 'stop'}],
         'usage': {
@@ -614,6 +640,8 @@ class _ConfigDefaults(TypedDict):
     auto_switch: bool
     auto_fetch_models: bool
     request_timeout: int
+    reasoning_effort: str
+    service_tier: str
     temperature: float
     max_tokens: int
     max_tool_rounds: int
@@ -631,6 +659,8 @@ DEFAULT_CONFIG: _ConfigDefaults = {
     'auto_switch': True,
     'auto_fetch_models': True,
     'request_timeout': 120,
+    'reasoning_effort': DEFAULT_EFFORT,
+    'service_tier': DEFAULT_TIER,
     'temperature': 0.7,
     'max_tokens': 8192,
     'max_tool_rounds': 6,
@@ -667,6 +697,7 @@ DEFAULT_CONFIG: _ConfigDefaults = {
 def normalize_config(value: dict | None) -> dict:
     incoming = value if isinstance(value, dict) else {}
     result = {key: copy.deepcopy(incoming.get(key, default)) for key, default in DEFAULT_CONFIG.items()}
+    result.update(normalize_inference(result.get('reasoning_effort'), result.get('service_tier')))
     providers = result.get('providers')
     if not isinstance(providers, list) or not providers:
         providers = copy.deepcopy(DEFAULT_CONFIG['providers'])
@@ -686,6 +717,7 @@ def normalize_config(value: dict | None) -> dict:
         item['base_url'] = str(item.get('base_url') or '').strip().rstrip('/')
         item['api_key'] = str(item.get('api_key') or '').strip()
         item['model'] = str(item.get('model') or '').strip()
+        item.update(normalize_inference(item.get('reasoning_effort'), item.get('service_tier'), inherit=True))
         item['enabled'] = bool(item.get('enabled', True))
         item['builtin'] = bool(item.get('builtin', False))
         item['priority'] = min(10000, max(0, int(item.get('priority', 100))))
@@ -944,7 +976,7 @@ class AIService:
         sections = {
             'overview': (
                 'enabled', 'auto_switch', 'auto_fetch_models', 'request_timeout',
-                'temperature', 'max_tokens', 'max_tool_rounds',
+                'temperature', 'max_tokens', 'max_tool_rounds', 'reasoning_effort', 'service_tier',
                 'audit_include_content',
             ),
             'providers': ('active_provider', 'providers'),
@@ -1349,23 +1381,20 @@ class AIService:
 
     async def _request(self, provider: dict, payload: dict, run_id: str = '') -> dict:
         adapted = _adapt_chat_payload(provider, payload)
-        # 两个兼容参数各可修正一次，最后一次请求直接返回结果或抛出上游异常。
-        for _ in range(2):
+        while True:
             try:
                 return await self._request_once(provider, adapted, run_id)
             except AIProviderError as error:
-                detail = str(error).lower()
-                if context_overflow(error):
+                detail = str(error)
+                if context_overflow(error) or not detail.startswith(('HTTP 400:', 'HTTP 422:')):
                     raise
-                if not any(code in detail for code in ('http 400', 'http 422')):
+                previous_keys = adapted.keys() & payload.keys()
+                if not repair_parameters(adapted, detail):
                     raise
-                if 'max_tokens' in detail and 'max_tokens' in adapted:
-                    adapted['max_completion_tokens'] = adapted.pop('max_tokens')
-                elif 'temperature' in detail and 'temperature' in adapted:
-                    adapted.pop('temperature')
-                else:
-                    raise
-        return await self._request_once(provider, adapted, run_id)
+                # 后续工具轮次沿用本次兼容处理，不修改调用方消息或其他候选的设置。
+                for key in previous_keys - adapted.keys():
+                    if key != 'max_tokens':
+                        payload.pop(key, None)
 
     async def _request_once(self, provider: dict, payload: dict, run_id: str = '') -> dict:
         headers = _provider_headers(provider, content_type='application/json')
@@ -1435,6 +1464,7 @@ class AIService:
     async def _stream_candidate(
         self, provider: dict, model: str, messages: list[dict],
         system_prompt: str, temperature: float | None, max_tokens: int | None, run_id: str = '',
+        *, inference: dict[str, str],
     ) -> AsyncGenerator[dict, None]:
         payload_messages = copy.deepcopy(messages)
         if system_prompt:
@@ -1446,7 +1476,7 @@ class AIService:
             'max_tokens': self._config['max_tokens'] if max_tokens is None else max_tokens,
             'stream': True,
         }
-        payload = _adapt_chat_payload(provider, payload)
+        apply_inference(payload, provider, self._config, inference)
         if provider.get('api_type') in {'gemini', 'openai_responses'}:
             payload.pop('stream', None)
             data = await self._request(provider, payload, run_id)
@@ -1461,11 +1491,12 @@ class AIService:
             yield {'type': 'delta', 'text': content}
             yield {'type': 'done', 'usage': data.get('usage') or {}}
             return
+        payload = _adapt_chat_payload(provider, payload)
         headers = _provider_headers(provider, content_type='application/json')
         headers['Accept'] = 'text/event-stream'
         timeout = aiohttp.ClientTimeout(total=self._config['request_timeout'])
 
-        for attempt in range(3):
+        while True:
             body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
             attempt_id = self.audit.attempt_start(
                 run_id, provider, model, payload, request_bytes=len(body),
@@ -1484,17 +1515,10 @@ class AIService:
                             response=raw, error=f'HTTP {response.status}', ttfb_ms=elapsed,
                             response_headers=dict(response.headers),
                         )
-                    if (
-                        attempt < 2 and response.status in {400, 422}
-                        and 'max_tokens' in raw.lower()
-                        and 'max_tokens' in payload
-                    ):
-                        payload['max_completion_tokens'] = payload.pop('max_tokens')
+                    error = AIProviderError(f'HTTP {response.status}: {raw[:300]}')
+                    if response.status in {400, 422} and not context_overflow(error) and repair_parameters(payload, raw):
                         continue
-                    if attempt < 2 and response.status in {400, 422} and 'temperature' in raw.lower() and 'temperature' in payload:
-                        payload.pop('temperature')
-                        continue
-                    raise AIProviderError(f'HTTP {response.status}: {raw[:300]}')
+                    raise error
 
                 yield {'type': 'meta', 'provider_id': provider['id'],
                        'provider_name': provider['name'], 'model': model}
@@ -1595,6 +1619,8 @@ class AIService:
         model: str = '',
         temperature: float | None = None,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        service_tier: str | None = None,
         session_id: str = '',
         runtime_prompt: str = '',
         prepare_context: bool = True,
@@ -1603,6 +1629,7 @@ class AIService:
     ) -> AsyncGenerator[dict, None]:
         if not self._config['enabled']:
             raise AIServiceError('AI module is disabled')
+        inference = normalize_inference(reasoning_effort, service_tier, inherit=True)
         remaining = max(0.0, float(model_timeout or 0)) or None
         run_id = self.runtime.begin_run(session_id)
         error_text = ''
@@ -1637,7 +1664,7 @@ class AIService:
                     async with aclosing(self._stream_candidate(
                         provider, candidate_model, prepared_messages, combined_prompt,
                         temperature, max_tokens,
-                        run_id,
+                        run_id, inference=inference,
                     )) as source:
                         while True:
                             # 只计等待上游的时间，yield 后的 QQ 投递不占用模型预算。
@@ -1707,6 +1734,8 @@ class AIService:
         model: str = '',
         temperature: float | None = None,
         max_tokens: int | None = None,
+        reasoning_effort: str | None = None,
+        service_tier: str | None = None,
         tools: list[dict] | None = None,
         tool_handler: ToolHandler | None = None,
         max_tool_rounds: int | None = None,
@@ -1728,6 +1757,7 @@ class AIService:
     ) -> dict:
         if not self._config['enabled']:
             raise AIServiceError('AI LLM 服务未启用')
+        inference = normalize_inference(reasoning_effort, service_tier, inherit=True)
         # 交互请求共享模型等待时间，工具执行仍由单独的 tool_timeout 限制。
         remaining = max(0.0, float(model_timeout or 0)) or None
         run_id = self.runtime.begin_run(session_id)
@@ -1926,7 +1956,7 @@ class AIService:
                         temperature, max_tokens, all_tools or None,
                         combined_handler if all_tools else None, max_tool_rounds,
                         run_id, completion_validator,
-                        execute_tools=execute_tools, request=request,
+                        execute_tools=execute_tools, request=request, inference=inference,
                         continuous_tools=continuous_tools, on_context_compact=on_context_compact,
                     )
                     self._cooldowns.pop(key, None)
@@ -1979,6 +2009,7 @@ class AIService:
         completion_validator: CompletionValidator | None = None,
         execute_tools: bool = True,
         *, request: Callable[[dict], Awaitable[dict]],
+        inference: dict[str, str],
         continuous_tools: bool = False,
         on_context_compact: Callable[[dict], None] | None = None,
     ) -> dict:
@@ -1994,6 +2025,7 @@ class AIService:
         if tools:
             payload['tools'] = tools
             payload['tool_choice'] = 'required' if completion_validator is not None else 'auto'
+        apply_inference(payload, provider, self._config, inference)
         rounds = self._config['max_tool_rounds'] if max_tool_rounds is None else max_tool_rounds
         context = ToolContext(payload_messages, self._config['context'], on_context_compact) if continuous_tools else None
         tool_events: list[dict[str, object]] = []
@@ -2039,6 +2071,12 @@ class AIService:
             except (KeyError, IndexError, TypeError) as error:
                 raise AIProviderError('接口返回中没有 choices[0].message') from error
             tool_calls = message.get('tool_calls') or []
+            # 只在同一模型的工具循环内保留续问所需的原始状态，不混入回复正文。
+            reasoning_state = {
+                key: message[key] for key in (
+                    'reasoning_content', 'reasoning_details', 'encrypted_content', '_response_output', '_gemini_parts',
+                ) if key in message
+            }
             fallback_content = _strip_hidden_reasoning(
                 _message_text(message.get('content'))
             )
@@ -2062,7 +2100,7 @@ class AIService:
                     if not tools or tool_handler is None or at_limit or (context and validation_failures >= 3):
                         raise AIExecutionIncomplete(str(validation_error))
                     payload['messages'].extend((
-                        {'role': 'assistant', 'content': text},
+                        {'role': 'assistant', 'content': text, **reasoning_state},
                         {
                             'role': 'user',
                             'content': (
@@ -2107,12 +2145,14 @@ class AIService:
                 payload['messages'].append({
                     'role': 'assistant',
                     'content': fallback_content or '[请求执行工具]',
+                    **reasoning_state,
                 })
             else:
                 payload['messages'].append({
                     'role': 'assistant',
                     'content': fallback_content or '',
                     'tool_calls': tool_calls,
+                    **reasoning_state,
                 })
             text_results = []
             for call in tool_calls:

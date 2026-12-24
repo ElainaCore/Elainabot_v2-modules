@@ -57,6 +57,35 @@ export function orderedModels(provider) {
   const models = provider?.models || [], order = provider?.model_priority || [];
   return [...new Set([...order, ...models])].filter(Boolean);
 }
+const MODEL_POLICIES = {
+  reasoning_effort: {
+    label: '推理强度', initial: 'auto',
+    options: [
+      ['auto', '跟随模型默认值'], ['none', '关闭（none）'], ['minimal', '最低（minimal）'],
+      ['low', '低（low）'], ['medium', '中（medium）'], ['high', '高（high）'],
+      ['xhigh', '极高（xhigh）'], ['max', '最高（max）'],
+    ],
+    hint: '按模型支持的档位自动调整。选择关闭时，必须思考的模型使用最低档。',
+  },
+  service_tier: {
+    label: '模型加速', initial: 'default',
+    options: [['default', '标准（不加速）'], ['priority', '快速（Fast）'], ['ultrafast', '极速（Ultra）']],
+    hint: '加速可能额外收费。Ultra 仅支持 GPT-6 Astra、6.1 Sol 和 6.2 Astra/Sol。其余模型（含 6.3 Astra）支持加速时尝试 Fast。',
+  },
+};
+export function modelPolicyFields(provider) {
+  return Object.entries(MODEL_POLICIES).map(([key, policy]) => {
+    const id = provider ? 'provider-' + esc(provider.id) + '-' + key : key;
+    const current = provider ? provider[key] : state[key] || policy.initial;
+    const options = provider ? [['', '继承概览设置'], ...policy.options] : policy.options;
+    const items = options.map(([value, label]) =>
+      '<option value="' + value + '"' + (value === current ? ' selected' : '') + '>' + label + '</option>'
+    ).join('');
+    return '<div class="field"><label for="' + id + '">' + policy.label + '</label>'
+      + '<select id="' + id + '" data-key="' + key + '" aria-describedby="' + id + '-hint">' + items + '</select>'
+      + '<small id="' + id + '-hint">' + policy.hint + '</small></div>';
+  }).join('');
+}
 export function providerOptions(current = '', allowAuto = false) {
   let result = allowAuto ? '<option value="">自动选择</option>' : '';
   result += (state.providers || []).filter(item => item.enabled).map(item =>
@@ -87,7 +116,13 @@ export function readItems(selector) {
   });
 }
 export function sectionPayload(section) {
-  if (section === 'overview') return {enabled: $('enabled').checked, auto_switch: $('auto_switch').checked, auto_fetch_models: $('auto_fetch_models').checked, audit_include_content: $('audit_include_content').checked, temperature: Number($('temperature').value), max_tokens: Number($('max_tokens').value), max_tool_rounds: Number($('max_tool_rounds').value), request_timeout: Number($('request_timeout').value)};
+  if (section === 'overview') return {
+    enabled: $('enabled').checked, auto_switch: $('auto_switch').checked,
+    auto_fetch_models: $('auto_fetch_models').checked, audit_include_content: $('audit_include_content').checked,
+    reasoning_effort: $('reasoning_effort').value, service_tier: $('service_tier').value,
+    temperature: Number($('temperature').value), max_tokens: Number($('max_tokens').value),
+    max_tool_rounds: Number($('max_tool_rounds').value), request_timeout: Number($('request_timeout').value),
+  };
   if (section === 'context') return {runtime_prompt: $('runtime_prompt').value, context: {max_tokens: Number($('context_max_tokens').value), max_turns: Number($('context_max_turns').value), keep_recent_ratio: Number($('context_keep_ratio').value), compress_enabled: $('context_compress').checked}};
   if (section === 'skills') return {skills: {enabled: $('skills_enabled').checked, enabled_ids: [...document.querySelectorAll('[data-skill-id]:checked')].map(node => node.dataset.skillId)}};
   if (section === 'mcp') return {mcp: {enabled: $('mcp_enabled').checked, servers: readItems('#mcp-list .item')}};
@@ -98,8 +133,7 @@ export function renderCommon(page = 'overview') {
   if (page === 'overview') {
     ['enabled', 'auto_switch', 'auto_fetch_models', 'audit_include_content'].forEach(key => $(key).checked = !!state[key]);
     ['temperature', 'max_tokens', 'max_tool_rounds', 'request_timeout'].forEach(key => $(key).value = state[key] ?? '');
-  }
-  if (page === 'overview') {
+    $('model-policy').innerHTML = modelPolicyFields();
     $('m-providers').textContent = state.metrics?.providers ?? 0;
     $('m-models').textContent = state.metrics?.models ?? 0;
     $('m-runs').textContent = state.runtime_status?.running ?? 0;

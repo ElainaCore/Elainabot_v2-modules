@@ -127,6 +127,8 @@ body.log-modal-open{overflow:hidden}
 .provider-advanced{margin-top:20px;border-top:1px solid var(--message-line);padding-top:16px}
 .provider-advanced summary,.model-zone summary{cursor:pointer;color:var(--text2);font-size:12px;font-weight:600;padding:6px 0}
 .provider-help{color:var(--text3);font-size:11px;line-height:1.7;margin:12px 0 16px}
+.model-policy{margin-top:16px}
+.model-policy small{display:block;margin-top:6px;font-size:11px;line-height:1.6;color:var(--text2)}
 .provider-advanced .switches{margin-top:16px}.model-zone[open] summary{margin-bottom:14px}
 .provider-balance[hidden]{display:none}.model-zone:not([open]){padding-bottom:0}
 

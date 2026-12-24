@@ -1,4 +1,4 @@
-import { $, api, esc, orderedModels, setState, state, toast } from './core.js';
+import { $, api, esc, modelPolicyFields, orderedModels, setState, state, toast } from './core.js';
 
 const expanded = new Set();
 const modelsExpanded = new Set();
@@ -73,7 +73,9 @@ export function providerTemplate(provider) {
     + '<div class="field"><label>URL</label><input data-key="base_url" placeholder="例如 https://api.example.com/v1" value="' + esc(provider.base_url) + '"></div>'
     + '<div class="field"><label>API Key</label><input data-key="api_key" data-key-set="' + (provider.api_key_set ? '1' : '0') + '" type="password" autocomplete="off" value="' + esc(apiKey) + '"></div>'
     + '<div class="field"><label>接口优先级</label><input data-key="priority" type="number" min="0" max="10000" value="' + (provider.priority ?? 100) + '"></div></div>'
-    + '<details class="provider-advanced"><summary>高级设置 · 自定义路径与模型</summary><p class="provider-help">路径留空即按接口类型自动适配。仅在获取失败或服务商要求不同路径时填写。</p><div class="grid">'
+    + '<details class="provider-advanced"><summary>高级设置 · 推理、加速、路径与模型</summary>'
+    + '<div class="grid two model-policy">' + modelPolicyFields(provider) + '</div>'
+    + '<p class="provider-help">路径留空即按接口类型自动适配。仅在获取失败或服务商要求不同路径时填写。</p><div class="grid">'
     + pathInput(provider, 'models_path', '获取模型路径') + pathInput(provider, 'chat_path', '对话路径') + pathInput(provider, 'image_path', '生图路径') + pathInput(provider, 'image_edit_path', '图片编辑路径')
     + '<div class="field"><label>指定模型（可选）</label><input data-key="model" placeholder="留空使用模型优先级" value="' + esc(provider.model) + '"></div>'
     + '<div class="field"><label>手动添加模型（每行一个）</label><textarea class="manual-models" placeholder="获取不到模型时填写"></textarea></div></div>'
