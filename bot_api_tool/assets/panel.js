@@ -183,13 +183,11 @@ function renderEvents(events = []) {
   container.hidden = !events.length;
   container.replaceChildren();
   if (!events.length) return;
-  const terms = searchTerms();
   container.append(element('h3', {textContent: '相关推送事件'}), element('p', {
     textContent: '订阅 GROUP_AND_C2C_EVENT（1 << 25）后由 QQ 推送。展开查看事件体 d 的示例。',
   }));
   for (const event of events) {
-    const open = terms.some(term => eventKeywords(event).includes(term));
-    container.append(element('details', {open}, [
+    container.append(element('details', {}, [
       element('summary', {}, [event.name, element('code', {textContent: event.type})]),
       element('pre', {className: 'mono', textContent: formatJson(event.data)}),
       element('a', {href: event.doc, textContent: '事件文档 ↗', target: '_blank', rel: 'noopener noreferrer'}),

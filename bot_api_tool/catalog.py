@@ -233,7 +233,6 @@ endpoint(_MEDIA, '删除图片素材', 'DELETE', '/v2/media-images/{image_id}/de
 _G = '/v2/groups/{group_openid}'
 _S = '/v2/groups/join_approval_strategy'
 _INVITED = '平台标注为内邀接入，需使用已获授权的机器人。'
-_WHITELIST = '文档列出了仅白名单机器人可用的权限错误 11253。'
 
 
 def _group_event(event_type, name, **changes):
@@ -285,8 +284,7 @@ endpoint(
     '获取群基本信息',
     'GET',
     _G + '/info',
-    access='白名单',
-    note=_WHITELIST + '每个 AppID 每秒 30 次。owner_openid 和 owner_union_openid（如有）标识群主。绑定第三方应用时可用 union_group_openid 关联群。',
+    note='每个 AppID 每秒 30 次。owner_openid 和 owner_union_openid（如有）标识群主。绑定第三方应用时可用 union_group_openid 关联群。',
 )
 endpoint(
     _GROUP,
@@ -294,19 +292,15 @@ endpoint(
     'GET',
     _G + '/announces',
     query={'cursor': '', 'limit': '10'},
-    access='白名单',
-    note=_WHITELIST
-    + '每秒 30 次。首页留空 cursor，入群须知（instruction）仅在首页置于公告（announcement）之前。每页默认 10 条，最多 50 条，next_cursor 为空时已到末页。',
+    note='每秒 30 次。首页留空 cursor，入群须知（instruction）仅在首页置于公告（announcement）之前。每页默认 10 条，最多 50 条，next_cursor 为空时已到末页。',
 )
 endpoint(
     _GROUP,
     '获取机器人群内状态',
     'GET',
     _G + '/bot_state',
-    access='白名单',
     events=_GROUP_EVENTS,
-    note=_WHITELIST
-    + '每分钟 30 次。admin_permissions 中的 group_authorized 表示群主是否授权移除成员（remove_member）、撤回他人消息（recall_others_message）及 @全体成员（at_all_members）。',
+    note='每秒 30 次。admin_permissions 中的 group_authorized 表示群主是否授权移除成员（remove_member）、撤回他人消息（recall_others_message）及 @全体成员（at_all_members）。',
 )
 endpoint(_GROUP, '获取群成员列表', 'GET', _G + '/members', query={'cursor': ''}, access='内邀', note=_INVITED)
 endpoint(_GROUP, '获取群成员详情', 'GET', _G + '/members/{member_openid}', access='内邀', note=_INVITED)

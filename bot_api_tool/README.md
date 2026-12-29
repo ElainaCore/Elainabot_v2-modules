@@ -15,12 +15,14 @@
 
 目录内置 112 个不同的 HTTP 方法与路由组合。覆盖 [QQ 机器人文档索引](https://bot.q.qq.com/wiki/sitemap.xml) 的 49 条自动生成接口和手写服务端 API 文档，也收录 [腾讯官方 Go SDK](https://github.com/tencent-connect/botgo/tree/master/openapi/v1) 中的历史接口。每个内置接口均附来源链接。自定义路由在选定的 QQ 官方 API 域名上调用。大文件分片和图片素材的预签名地址由上传客户端执行二进制 PUT，工作台可调用准备、确认和合并接口。
 
-「官方接口 → 只看受限接口」可以定位内邀群成员和黑名单、白名单群资料和群公告及需单独开启的批量移除。接口仍由 QQ 检查权限，回包中的 `11253` 会标出当前机器人未获授权。发送群聊和单聊消息的模板还包含框架已使用的订阅授权按钮、`subscribe_id`、`prompt_keyboard` 和 Markdown 图片校验字段。
+勾选「官方接口 → 只看受限接口」可查看内邀的群成员列表、群成员详情、群黑名单查询和修改接口，以及需单独开通的批量移除群成员接口。获取群基本信息、查询群公告列表和获取机器人群内状态均可在普通目录中查找，每秒各限 30 次。若 QQ 返回 `11253`，请检查当前机器人的接口授权。
+
+发送群聊和单聊消息的模板还包含框架已使用的订阅授权按钮、`subscribe_id`、`suggest_prompt` 和 Markdown 图片校验字段。
 
 根据 [QQ 机器人变更记录](https://bot.q.qq.com/wiki/develop/api-v2/changelog.html) 更新了以下用法。
 
 - [查询群公告列表](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_announces.get.html)时，填写 `group_openid`，首页留空 `cursor`。收到 `next_cursor` 后，点击「填入下一页游标」再发送。每页默认 10 条，最多 50 条，入群须知仅在首页出现。
-- 搜索 `owner_openid` 查看群主标识。打开[获取机器人群内状态](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_bot_state.get.html)，展开「相关推送事件」查看主动消息开关、接收范围、成员角色和管理员权限变更示例。也可直接搜索事件名，如 `GROUP_BOT_PERMISSION_CHANGE`。这些示例仅供查阅，实际事件由 QQ 推送。
+- 搜索 `owner_openid` 查看群主标识。打开[获取机器人群内状态](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_bot_state.get.html)，在「相关推送事件」下点击事件名称，查看主动消息开关、接收范围、成员角色或管理员权限变更示例。事件默认收起，按事件名（如 `GROUP_BOT_PERMISSION_CHANGE`）搜索时也保持收起。实际事件由 QQ 推送。
 - 在「发送单聊消息」载入「私聊回复群消息」，将原发送者的 OpenID 填入路径，群消息的 `d.id` 填入 `msg_id`。用户须与机器人为好友，回复次数与群内回复共享。
 
 ## 框架接口与平台管理
