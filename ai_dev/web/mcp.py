@@ -12,7 +12,7 @@ HEADERS = {"Cache-Control": "no-store"}
 SERVER_INFO = {"name": "elaina-ai-dev", "version": "dev"}
 
 
-def error(code, message, request_id=None, status=200):
+def error(code, message, request_id=None, status=200) -> web.Response:
     response = web.json_response(
         {
             "jsonrpc": "2.0",
@@ -134,7 +134,7 @@ async def _dispatch(method, params, scope, execute):
     return None
 
 
-async def handle(data, scope: AccessScope, *, connected, activate, execute):
+async def handle(data, scope: AccessScope, *, connected, activate, execute) -> web.Response:
     method = data.get("method")
     request_id = data.get("id")
     params = data.get("params", {})

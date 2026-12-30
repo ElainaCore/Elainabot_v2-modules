@@ -19,11 +19,10 @@ from core.plugin.bot_scope import (
 )
 
 from ..runtime import LEGACY_PLUGIN_NAMES, MODULE_NAME
-from .external_development import CHECK_TOOL, ZIP_TOOL, EXISTING_TEST_TOOL
-from .external_routes import ROUTE_TOOLS
-from .external_settings import SETTINGS_TOOLS
+from .external_development import CHECK_TOOL, EXISTING_TEST_TOOL, ZIP_TOOL
 from .external_docs import TOOLS as DOC_TOOLS
 from .external_panel import TOOLS as PANEL_TOOLS
+from .external_routes import ROUTE_TOOLS
 from .external_schema import (
     APPID,
     BOOL,
@@ -37,7 +36,7 @@ from .external_schema import (
     integer,
     string,
 )
-
+from .external_settings import SETTINGS_TOOLS
 
 _BOT_SETTINGS = (
     "message.use_markdown",
@@ -84,6 +83,7 @@ async def _framework_status():
 
 async def _framework_metrics():
     import psutil
+
     from core.base.metrics import snapshot
 
     process = psutil.Process()
@@ -1000,6 +1000,7 @@ def _managed_module(name):
 
 async def _uninstall_extension(name, extension_type):
     import json
+
     from web.tools._market.install import TYPE_MODULE, _uninstall_directory
     from web.tools._zipsafe import extension_install_lock
 
@@ -1450,7 +1451,7 @@ _RESTRICTED_PREFIXES = (
 )
 
 
-def framework_interfaces(allowed=TOOLS):
+def framework_interfaces(allowed=TOOLS) -> list[dict[str, str | list[str]]]:
     from web.api import get_routes
 
     by_route: dict[str, list[str]] = {}
@@ -1463,7 +1464,7 @@ def framework_interfaces(allowed=TOOLS):
     for route in sorted(routes):
         method, path = route.split(" ", 1)
         tools = [name for name in by_route.get(route, []) if name in allowed]
-        entry = {"method": method, "path": path, "tools": tools}
+        entry: dict[str, str | list[str]] = {"method": method, "path": path, "tools": tools}
         if not tools and route in by_route:
             entry["reason"] = "当前授权范围不包含此操作"
         elif not tools:

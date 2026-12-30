@@ -6,7 +6,6 @@ import json
 import re
 from collections import deque
 
-
 _OVERFLOW = re.compile(
     r'context[_ -](?:length|window|limit)[_ -]exceeded|maximum context (?:length|window)'
     r'|(?:exceeds?|exceeded|longer than).{0,55}context (?:length|window|limit)'
@@ -164,7 +163,7 @@ class ToolContext:
         output = int(payload.get('max_tokens') or payload.get('max_completion_tokens') or 0)
         budget_in = self.window - min(output, self.window // 4)
         room = max(256, budget_in - overhead)
-        groups = []
+        groups: list[list[dict]] = []
         for m in messages:
             if m is self.task or m is self.summary or m.get('role') in ('system', 'developer'):
                 continue

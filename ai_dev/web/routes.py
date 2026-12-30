@@ -7,6 +7,7 @@ import re
 import time
 
 from aiohttp import web
+
 from core.base.logger import EXTENSION, get_logger
 from core.plugin.web_pages import register_route, unregister_route
 
@@ -19,6 +20,8 @@ from . import external
 
 log = get_logger(EXTENSION, "ai_dev")
 
+STORE_ATTRIBUTE = "_ai_dev_store"
+_JOBS_ATTRIBUTE = "_ai_dev_jobs"
 _PREFIX = "/api/ext/aidev"
 _registered = False
 _stream_tasks: set[asyncio.Task] = set()
@@ -91,7 +94,7 @@ def _store():
     from core.application import get_app
 
     app = get_app()
-    return getattr(app, "_ai_dev_store", None) if app else None
+    return getattr(app, STORE_ATTRIBUTE, None) if app else None
 
 
 def _jobs() -> dict:
@@ -101,10 +104,10 @@ def _jobs() -> dict:
     app = get_app()
     if app is None:
         return {}
-    jobs = getattr(app, "_ai_dev_jobs", None)
+    jobs = getattr(app, _JOBS_ATTRIBUTE, None)
     if jobs is None:
         jobs = {}
-        setattr(app, "_ai_dev_jobs", jobs)
+        setattr(app, _JOBS_ATTRIBUTE, jobs)
     now = time.time()
     for sid, job in list(jobs.items()):
         if (
@@ -293,7 +296,7 @@ def _content_text(content):
 async def _post_chat(request: web.Request):
     if not _registered or not aiconfig.enabled():
         return web.json_response(
-            {"success": False, "error": "「AI开发与框架管理」已停用"}, status=503
+            {"success": False, "retryable": False, "error": "「AI开发与框架管理」已停用"}, status=503
         )
     if request.content_length and request.content_length > _MAX_CHAT_BODY_BYTES:
         return web.json_response({"success": False, "error": "请求体过大"}, status=413)
@@ -309,6 +312,9 @@ async def _post_chat(request: web.Request):
             status=400,
         )
     model = str(body.get("model", "") or "").strip()
+    provider_id = str(body.get("provider_id") or "").strip() if "provider_id" in body else None
+    if provider_id and len(provider_id) > 128:
+        return web.json_response({"success": False, "error": "provider_id 过长"}, status=400)
     sid = str(body.get("session_id", "") or "").strip()
     if len(model) > 256 or len(sid) > 128:
         return web.json_response(
@@ -364,9 +370,18 @@ async def _post_chat(request: web.Request):
     if not message and not images and not plugin_files:
         return web.json_response({"success": False, "error": "消息为空"}, status=400)
     store = _store()
-    sess = await asyncio.to_thread(store.ensure_session, sid)
+    if sid:
+        # 旧标签页可能仍持有已删除的会话。不能改用新的 ID 接受请求，
+        # 否则面板轮询旧 ID 得到 idle 后会不断重发。
+        sess = store.get_session(sid)
+        if sess is None:
+            return web.json_response({"success": False, "error": "会话已删除，请新建会话"}, status=404)
+    else:
+        sess = await asyncio.to_thread(store.create_session, source="web", request_id=request_id)
     if not _registered or not aiconfig.enabled():
-        return web.json_response({"success": False, "error": "「AI开发与框架管理」已停用"}, status=503)
+        return web.json_response(
+            {"success": False, "retryable": False, "error": "「AI开发与框架管理」已停用"}, status=503
+        )
     sid = sess["id"]
     current = _jobs().get(sid)
     if current and request_id and current.get("request_id") == request_id:
@@ -393,7 +408,7 @@ async def _post_chat(request: web.Request):
         "result": None,
     }
     task = asyncio.create_task(
-        _run_chat_job(job, store, sid, message, model, images, mode, plugin_files),
+        _run_chat_job(job, store, sid, message, model, images, mode, plugin_files, provider_id),
         name=f"ai-dev-web:{sid}",
     )
     job["task"] = task
@@ -412,6 +427,7 @@ async def _run_chat_job(
     images: list,
     mode: str,
     plugin_files: list,
+    provider_id: str | None = None,
 ):
     """独立于 HTTP 请求执行；手机页面切后台或断线不会取消 Agent。"""
     try:
@@ -423,6 +439,7 @@ async def _run_chat_job(
             images=images,
             mode=mode,
             plugin_files=plugin_files,
+            provider_id=provider_id,
         )
         job["result"] = {
             "success": result.get("ok", False),
@@ -511,7 +528,10 @@ async def _clear(request: web.Request):
         return web.json_response(
             {"success": False, "error": "该会话的任务仍在后台运行"}, status=409
         )
+    previous = _jobs().get(sid)
     ok = await asyncio.to_thread(_store().clear_session, sid)
+    if ok and _jobs().get(sid) is previous:
+        _jobs().pop(sid, None)
     return web.json_response({"success": ok})
 
 
@@ -533,7 +553,7 @@ async def _stream(request: web.Request):
                 event = await asyncio.wait_for(q.get(), timeout=25)
                 payload = json.dumps(event, ensure_ascii=False, default=str)
                 await resp.write(f"data: {payload}\n\n".encode())
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await resp.write(b": keepalive\n\n")
     except asyncio.CancelledError:
         if _registered or not resp.prepared:
@@ -552,16 +572,22 @@ async def _stream(request: web.Request):
 async def stop_jobs() -> None:
     """停用模块时取消后台任务和现有 SSE 连接。"""
     jobs = _jobs()
-    tasks = [
-        job.get("task")
+    running = [
+        job
         for job in jobs.values()
         if job.get("status") == "running" and job.get("task") is not None
     ]
+    tasks = [job["task"] for job in running]
     tasks.extend(_stream_tasks)
     for task in tasks:
-        task.cancel()
+        if not task.cancelling():
+            task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
+    # 尚未首次调度的任务不会进入 _run_chat_job 的异常处理。
+    for job in running:
+        if job["status"] == "running" and job["task"].cancelled():
+            _mark_cancelled(job, _store())
     jobs.clear()
 
 

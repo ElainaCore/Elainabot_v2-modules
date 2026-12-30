@@ -26,6 +26,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 _WRITABLE = tuple(DEFAULTS)
+_REASONING_EFFORTS = {"", "auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
 _OVERRIDE_FILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "data",
@@ -61,7 +62,8 @@ def set_runtime(updates: dict) -> dict:
             if key not in _WRITABLE:
                 continue
             value = _normalize_runtime_value(key, value)
-            if value is None or (isinstance(value, str) and not value):
+            # null 表示撤销覆盖。空字符串表示已明确选择自动或清空附加提示。
+            if value is None:
                 current.pop(key, None)
             else:
                 current[key] = value
@@ -108,7 +110,7 @@ def _normalize_runtime_value(key: str, value):
             raise ValueError("history_limit 必须是 1 到 500 的整数") from error
     if key == "reasoning_effort":
         result = str(value or "").strip().lower()
-        if result not in {"", "minimal", "low", "medium", "high"}:
+        if result not in _REASONING_EFFORTS:
             raise ValueError("reasoning_effort 值无效")
         return result
     limits = {
@@ -126,7 +128,7 @@ def _normalize_runtime_value(key: str, value):
 
 def _setting(key: str):
     override = _load_override().get(key)
-    if override is not None and override != "":
+    if override is not None and (override != "" or isinstance(DEFAULTS[key], str)):
         return override
     configured = cfg.get("settings", f"ai_dev.{key}", None)
     return DEFAULTS[key] if configured is None or configured == "" else configured
@@ -152,7 +154,8 @@ def temperature() -> float:
     try:
         return min(2.0, max(0.0, float(_setting("temperature"))))
     except (TypeError, ValueError):
-        return DEFAULTS["temperature"]
+        fallback: float = DEFAULTS["temperature"]
+        return fallback
 
 
 def enabled() -> bool:
@@ -168,11 +171,17 @@ def high_risk_tools_enabled() -> bool:
     return True
 
 
-def history_limit() -> int:
+def _integer_setting(key: str) -> int:
+    """兼容旧配置将整数存成小数字符串的情况，单字段无效时使用默认值。"""
     try:
-        return min(500, max(1, int(_setting("history_limit"))))
-    except (TypeError, ValueError):
-        return DEFAULTS["history_limit"]
+        value: int = _normalize_runtime_value(key, int(float(_setting(key))))
+    except (TypeError, ValueError, OverflowError):
+        value = DEFAULTS[key]
+    return value
+
+
+def history_limit() -> int:
+    return _integer_setting("history_limit")
 
 
 def system_prompt() -> str:
@@ -181,7 +190,7 @@ def system_prompt() -> str:
 
 def reasoning_effort() -> str:
     value = str(_setting("reasoning_effort") or "").strip().lower()
-    return value if value in ("minimal", "low", "medium", "high") else ""
+    return value if value in _REASONING_EFFORTS else ""
 
 
 ANALYSIS_SYSTEM_PROMPT = (
@@ -225,11 +234,11 @@ def runtime_capabilities() -> list[str]:
 
 
 def tool_timeout() -> int:
-    return int(_normalize_runtime_value("tool_timeout", _setting("tool_timeout")))
+    return _integer_setting("tool_timeout")
 
 
 def repeat_failure_limit() -> int:
-    return int(_normalize_runtime_value("repeat_failure_limit", _setting("repeat_failure_limit")))
+    return _integer_setting("repeat_failure_limit")
 
 
 def workflow_enabled() -> bool:

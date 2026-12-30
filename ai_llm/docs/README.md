@@ -2,12 +2,15 @@
 
 ElainaBot 的统一模型服务。集中管理接口、密钥、模型目录、优先级、请求执行和工具调用。业务插件管理自己的配置、消息路由、人格、会话、记忆和调度。
 
+开发者可先阅读[架构与扩展指南](architecture.md)，了解新增协议、任务、原生能力和插件工具的接入方式。
+
 ## 能力
 
+- 2.0.0 新增每接口限流和多密钥调度、原生 Token 计数、缓存统计、费用预算及并行只读工具。下文有各项设置的生效范围。
+- 向量、重排、知识库、ASR、TTS、联网搜索、文件理解和后台批处理参见[原生接口、知识库与批处理](native.md)。
 - OpenAI Chat Completions、Responses、兼容中转、Gemini 原生等协议适配。
-- 模型获取与测活、接口和模型优先级、故障切换、流式响应。
-- 文本和多模态消息输入、生图接口、审核接口。
-
+- 模型获取与测活、能力自动检测、按任务路由、故障切换、原生流式工具调用。
+- 文本和多模态消息输入、结构化输出、生图接口、审核接口。
 - 调用级工具与插件私有工具注册；完整保留 JSON Schema，支持同步函数、异步函数、实例绑定方法。
 - 工具执行轮数、超时、必要工具校验、按运行或会话 ID 中断。
 - 可选的中央 Skills 和公网 HTTPS MCP 工具发现与调用。
@@ -38,6 +41,109 @@ result = await service.complete(
 )
 text = result['text']
 ```
+
+### 迁移和保存配置
+
+中央模块没有配置接口时，依次检查 `plugins/ai_dev`、`plugins/AI开发插件`、`modules/ai_dev`、根目录下的 `ai_dev`。读取首个含接口字段或有效预设的 `data` 目录，同目录的 `runtime_config.json` 和 `ai_presets.json` 一起迁移。仅含温度等偏好的目录会跳过。
+
+面板加载成功后才可保存。单张接口卡片、任务路由、预算和扩展能力分别保存。HTTP 客户端应先 GET `/config?section=...`，PUT 时带回该分区的 `revisions`，更新单个接口用 `provider`，删除用 `delete_provider_id`。服务重启或其他页面已修改同一设置时会返回 HTTP 409，请保留草稿，刷新并核对最新配置后再保存。地址留空会报错，密钥留空沿用原值，删除主密钥需勾选移除选项。修改 MCP 请求头时，未改动的掩码项会按原名保留。
+
+### 模型能力与智能路由
+
+中央服务根据实际调用记录各接口下每个模型的流式输出、工具调用、流式工具、图片理解、结构化输出和推理能力。普通调用不会附带探测请求。推理能力以服务商返回的推理事件或用量为依据。未验证的能力保留为未知，超时和限流不会把它改为不支持。更换地址、密钥、接口类型或对话路径后会清除该接口的旧结论。
+
+在「模型服务」展开接口，可主动检测单个模型或勾选的模型。检测使用固定问题、临时测试函数和一张本地生成的纯色图片，不带聊天记录，也不执行任何工具。每个模型通常需要 5 至 6 次请求，会消耗额度。批量检测每批最多 20 个模型，可以停止后续批次。检测不会改变勾选状态和排序。检测结果反映测试请求的表现，复杂 Schema 或工具组合仍需接口实际支持。
+
+智能路由默认开启。可在「模型服务」为下列任务分别指定首选接口和模型。调用方通过 `service.supports_model_routing` 判断版本，在 `complete()` 或 `stream_complete()` 中传入 `task_type`。
+
+| 取值 | 陪伴插件中的用途 |
+|---|---|
+| `chat` | 日常对话，省略时默认使用 |
+| `vision` | 图片理解，消息中有图片时自动识别 |
+| `review` | 使用聊天模型完成的内容审核 |
+| `auxiliary` | 摘要、反思等辅助工作 |
+
+调用方手选的接口限制候选范围，指定模型后仅用该模型。开启自动故障切换时，服务结合请求需要的能力、近期故障、任务首选与原有优先级排序。关闭自动故障切换时仍使用任务首选，但只请求一个候选。关闭智能路由可继续按原接口与模型优先级选择。多轮工具任务在执行工具或开始发送正文后不再换模型重放。
+
+仅指定模型时，即使关闭自动切换，也会在所有启用接口中查找该模型并使用一个匹配项。手动停用的模型不会因测活成功而重新启用。一键测活默认跳过停用项。
+
+「流式接口测试」的 Token 预览与实际请求共用模型选择、全局及临时提示词和输出上限。默认输出上限为 200。预览显示预计使用的接口和模型，测试时发生切换会按实际模型重新计算。
+
+### 接口流量与多密钥
+
+「模型服务」中每个接口默认并发 4、每分钟请求数不限制、排队最长 30 秒。设为 0 秒会在没有可用名额时立即返回排队超时。每次实际请求各占一次频率，包括工具续问、主动检测和兼容重试。模型等待上限也约束中央排队时间。多个接口独立排队，智能路由会优先考虑当前有空位的可用接口。
+
+主密钥与已启用的附加密钥按顺序轮换。每把密钥可单独设置每日 Token 上限。密钥池遇到 HTTP 401、403、余额不足或限流时会冷却对应密钥，在上游明确拒绝请求且尚未输出时尝试下一把。优先采用服务商给出的 Retry-After，默认冷却 60 秒。单密钥遇到未说明等待时间的 429 时先冷却当前模型。批处理在首次上传后绑定相同密钥，任务未完成前请保留原密钥。
+
+插件可用 `service.classify_error(error)` 判断超时、排队超时、网络故障、认证、余额、限频、预算、参数不支持和上下文超限等类别。接口拒绝推理强度、缓存、并行等可选参数时，模块仅针对明确拒绝的字段重试。工具已执行或正文已投递时不会切换候选重复执行。
+
+### Token 与上下文
+
+在「模型服务」为模型填写窗口和分词方式。窗口优先取管理员配置，再读模型列表中的窗口字段，最后匹配已知的公开模型 ID。未识别时显示未知。部分预设参考 [GPT-4o](https://developers.openai.com/api/docs/models/gpt-4o)、[GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1)、[GPT-5](https://developers.openai.com/api/docs/models/gpt-5) 和 [o3](https://developers.openai.com/api/docs/models/o3) 的公开规格。中转商限制不同时请手动覆盖。
+
+- 自动或本地分词在需要时使用 `tiktoken`。首次载入编码表可能需要网络。接口包装、图片及工具协议开销无法仅从文本精确还原，面板将这些结果标为估算。未知编码或载入失败时使用本地估算。
+- 选「远程接口」会向同一服务商发送待计数的输入。已配置窗口或预算时，每轮生成前也会预检。原生计数路径采用 [Responses input_tokens](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count) 或 [Gemini countTokens](https://ai.google.dev/api/tokens)。Chat 转为 Responses 计数仍标为估算。不支持计数端点时可改用本地模式。
+- 预检优先保留系统指令、最近一次提问和本轮工具结果。允许压缩时按完整轮次减少旧消息，并按剩余空间限制输出。当前输入本身超限时返回明确错误。调用方可在发送前读取 `remaining`、`output_limit`、`source` 和 `exact`。
+
+```python
+info = await service.count_tokens(messages, provider_id='provider', model='model',
+                                  tools=tools, max_tokens=2048, consumer_plugin='my_plugin')
+```
+
+### 提示缓存、用量与预算
+
+提示缓存默认交给服务商。兼容接口可选择稳定的 `prompt_cache_key` 或请求 `prompt_cache_retention=24h`，缓存键按接口、模型和插件生成。关闭时不传缓存提示。服务商能否命中、是否自动缓存及留存时间由服务商决定。模块不在本机按提示词重放旧答案。[OpenAI 缓存说明](https://developers.openai.com/api/docs/guides/prompt-caching)
+
+1. 在模型的价格设置中录入每百万 Token 的输入、输出和缓存命中单价。所有接口须使用同一币种。缓存价空缺时沿用输入价，未定价请求单列。
+2. 在「用量与预算」按日期、插件、任务、模型、接口或操作查看用量、缓存命中及估算费用。每日预算支持多个条件组合，空条件匹配全部，请求须同时符合所有命中的规则。日期采用服务器本地时间。
+3. 对话按输入及最大输出预留可用额度，必要时缩小输出上限。启用费用预算时请先填写相应模型的价格。启用预算或密钥上限时批处理会整批预留，成功取回结果和错误文件后一次性结算、释放预留。统计按成功条目计数，单列用量未知的请求。用量账本 `usage.sqlite3` 与正文日志分开保存，清空调用日志不会重置额度。
+
+已有的 `ai_companion` 插件预算会合并计算当天历史用量和当前预留，包含主任务，以及审核、降级回复、上下文压缩、主动消息、后台学习、反思、黑话和风格合并。只限制主任务可将 `task` 设为 `main`。只限制审核可用 `plugin=ai_companion` 和 `task=review`，旧写法 `plugin=ai_companion_review` 仍然有效。未拆分任务的调用计在 `main`。
+
+费用是按上游已报告的 Token 和自设单价计算的估算。未报告的用量、音频时长、按次计费、供应商折扣和第三方附加费用无法完整计算。预算用于限制本模块后续请求，不能代替服务商账户的硬限额。并发与排队在当前服务进程内协调。
+
+### 原生结构化输出
+
+从 1.8.0 起，`service.supports_structured_output` 为 `True`。`complete()` 和 `stream_complete()` 接受同一套参数。下面的示例让模型同时返回正文和三条接话选项。
+
+```python
+schema = {
+    'type': 'object',
+    'properties': {
+        'reply': {'type': 'string', 'description': '直接回复用户的正文'},
+        'suggestions': {
+            'type': 'array', 'items': {'type': 'string'},
+            'minItems': 3, 'maxItems': 3,
+            'description': '用用户的口吻写三条不同的接话短句，每条最多 20 个字符',
+        },
+    },
+    'required': ['reply', 'suggestions'],
+    'additionalProperties': False,
+}
+messages = [{'role': 'user', 'content': '周末适合去哪里散步？'}]
+options = dict(response_schema=schema, response_text_field='reply')
+
+# 普通调用
+result = await service.complete(messages, **options)
+reply = result['text']
+suggestions = result['structured']['suggestions']
+```
+
+使用流式接口时，用下面的循环代替普通调用。
+
+```python
+async for event in service.stream_complete(messages, **options):
+    if event['type'] == 'delta':
+        print(event['text'], end='', flush=True)
+    elif event['type'] == 'text_done':
+        print()  # 正文已结束，继续读取同一条流
+    elif event['type'] == 'done':
+        suggestions = event['structured']['suggestions']
+```
+
+- `response_schema` 是描述顶层对象的 JSON Schema。模块为 Chat Completions 设置 `response_format`，为 Responses 设置 `text.format`，为 Gemini 原生接口设置 `generationConfig.responseMimeType` 和 `responseJsonSchema`。请选用支持相应 Schema 关键字的模型。[OpenAI 结构化输出](https://developers.openai.com/api/docs/guides/structured-outputs) · [Gemini 生成接口](https://ai.google.dev/api/generate-content)
+- `response_text_field` 指定一个顶层字符串字段。设定后，`text` 和流式 `delta` 只包含该字段的解码文本。省略时返回 JSON 文本。完整对象通过校验后才出现在普通结果或流式 `done` 的 `structured` 字段中。仅收到 `text_done` 时，其余字段仍可能被截断。
+- 默认严格校验。允许仅返回正文时，可设 `allow_text_fallback=True`，并用 `result.get('structured')` 判断是否有完整结果。若接口明确拒绝结构化参数，模块会在剩余时间内去掉该参数重试一次。单独拒绝结构化输出时会保存能力结论，主动检测成功可恢复。只有同时使用工具时才出现的不兼容单独记在内存中，保存配置后重试。若接口直接返回纯文本，或在完整正文后截断其他字段，则保留正文，不补发推荐请求。
 
 ### 推理强度与模型加速
 
@@ -70,7 +176,11 @@ result = await service.complete(
 
 ### 交互请求的等待时间
 
-调用 `complete(..., model_timeout=30)` 可为本次调用的所有模型请求设置合计等待秒数。默认不设置，沿用每次请求的 `request_timeout`。工具执行时间独立计算。启用自动切换、未指定模型且有备选时，第一次请求最多使用剩余时间的 45%，上限 12 秒。限定等待时间的调用最多尝试两个候选。超时、连接失败、HTTP 429 或 5xx 的候选会在此类自动选择中降序 60 秒。指定接口、模型禁用列表和手选模型仍然有效。工具开始执行后不会切换模型重放操作。
+调用 `complete(..., model_timeout=30)` 或 `stream_complete(..., model_timeout=30)` 可为本次调用的所有模型请求设置合计等待秒数。默认不设置，沿用每次请求的 `request_timeout`。工具执行时间独立计算。启用自动切换、未指定模型且有备选时，首个候选在正文出现前最多等待剩余时间的 45%，上限 12 秒。首段正文送出后可用完整的剩余时间。已送出的正文和已执行的工具不会因故障切换而重放。限时调用最多尝试两个实际请求的模型候选。全部密钥冷却的接口会被跳过。超时、连接失败、HTTP 429 或 5xx 的候选会在此类自动选择中降序 60 秒。
+
+普通 Chat 流需要正常的结束原因或 `[DONE]`，Responses 流需要结束事件。收到 `done` 后可以立即关闭流，届时本轮运行状态和日志已更新。断流或无效分片会报告失败，上游在中断前报告的用量仍计入账本。
+
+流式和普通回复都检查模型结束原因。输出正文被截断时报告失败，截断的工具调用和同轮重复的工具调用 ID 不会进入执行阶段。启用结构化正文降级时，若正文已闭合、仅后续字段达到长度限制，仍会保留正文，缺失的推荐不会另发请求。
 
 聊天和流式请求复用 HTTP 连接，认证头逐次传入，不保存 Cookie。原生工具调用失败且接口明确表示不支持工具参数时，才附加 XML 兼容说明。
 
@@ -204,6 +314,8 @@ async def create_shared_date_tool():
 result = await service.run_agent(messages=messages, consumer_plugin='my_plugin')
 # 普通 complete() 保持按需；显式启用公用工具：
 result = await service.complete(messages=messages, enable_public_tools=True)
+# 只允许所选公用工具，并按当前实际接口和模型再次筛选
+result = await service.complete(messages=messages, enable_public_tools=True, public_tool_ids=['echo'])
 ```
 
 业务插件也可以只选择所需公用工具。聊天陪伴的原有公用工具选择页已接通：
@@ -245,7 +357,31 @@ async for event in service.stream_complete(
         usage = event.get('usage', {})
 ```
 
-流式入口用于生成正文。需要工具时使用 `complete()`。从 1.5 起，可选的 `consumer_plugin` 标明调用来源，`model_timeout` 限制等待模型的累计秒数，不计消费方发送消息的时间。设置正值后，允许自动切换时最多尝试两个模型，首选模型有备选时最多等待 12 秒取得首段正文。开始输出正文后不会切换模型重放。
+从 1.9.0 起，`service.supports_tool_stream` 为真时，流式入口也支持 `tools`、`tool_handler`、`max_tool_rounds`、`tool_timeout` 及插件、运行时和公用工具。可以同时传入上面的结构化输出参数。
+
+从 2.0.0 起，若 `service.supports_parallel_tools` 为真，调用方可以传 `parallel_tool_names=['read_weather', 'read_calendar']` 声明确认可并行的只读工具。只有本次调用方提供、列入名单且在同一轮连续出现的工具才会并发执行。其余操作保持串行。结果按原调用顺序回填。异步只读函数可以并发等待，同步函数仍运行在原执行线程中。
+
+```python
+async for event in service.stream_complete(
+    messages, **options, tools=tools, tool_handler=handle_tool,
+    consumer_plugin='my_plugin', model_timeout=30,
+):
+    if event['type'] in ('tool_start', 'tool_end'):
+        show_progress(event['name'], event['type'], event.get('ok'))
+    elif event['type'] == 'delta':
+        show_text(event['text'])
+    elif event['type'] == 'done':
+        usage = event['usage']
+        suggestions = event.get('structured', {}).get('suggestions', [])
+```
+
+中央服务接收 Chat Completions 的工具分片、Responses 的函数调用事件及 Gemini 流里的完整函数调用。每轮结束后验证调用再执行，工具进度事件只提供名称、跟踪 ID 和执行状态。结构化正文可实时发送。没有结构化正文字段且启用了工具时，每轮要先确认没有工具调用再发送文字，避免把中间草稿展示给用户。接口明确拒绝流式时可改用普通请求。启用全文审核的陪伴插件会先完成审核再投递。
+
+`model_timeout` 限制等待模型的累计秒数，工具执行另受 `tool_timeout` 限制。设置正值并允许自动切换时最多尝试两个模型。工具续问会产生新的模型请求，正文与推荐由最终回复一起返回，不额外请求推荐。
+
+### 调用日志与用量
+
+「概览」的「记录调用正文」默认关闭。关闭并保存或以关闭状态载入时，会清除已有调用日志中的正文、结构化字段和工具参数、结果。此操作不会删除业务插件自己的聊天记录。日志详情包含各轮请求及整次调用的用量。总计只累加上游实际返回的用量，未上报的部分无法计入。
 
 ## 职责精简与升级
 

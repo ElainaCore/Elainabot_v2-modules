@@ -10,10 +10,6 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from aiohttp import web
-from aiohttp.test_utils import AioHTTPTestCase
-from core.plugin import bot_scope
-
 from ai_dev.runtime import MODULE_DIR
 from ai_dev.services import external_development as development
 from ai_dev.services import external_skills as packages
@@ -22,6 +18,10 @@ from ai_dev.services.external_schema import OperationError
 from ai_dev.services.external_skills import SKILLS, AccessScope
 from ai_dev.services.external_tools import resolve_call
 from ai_dev.web import external, external_ws
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase
+
+from core.plugin import bot_scope
 
 
 class SkillPackages(unittest.IsolatedAsyncioTestCase):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from .task_skills import GUIDES
@@ -182,6 +183,21 @@ def public_config() -> dict:
     return service.config(public=True) if service else {}
 
 
+def reasoning_options(service, effort: str) -> dict[str, str]:
+    """run_agent 最终转给 complete。调用前判断参数支持，避免工具执行后重试。"""
+    if not effort:
+        return {}
+    try:
+        params = inspect.signature(service.complete).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "reasoning_effort" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    ):
+        return {"reasoning_effort": effort}
+    return {}
+
+
 def resolve_selection(provider_id: str = "", model: str = "") -> tuple[str, str]:
     config = public_config()
     providers = [item for item in config.get("providers", []) if item.get("enabled")]
@@ -207,8 +223,12 @@ def resolve_selection(provider_id: str = "", model: str = "") -> tuple[str, str]
             return "", ""
         return str(provider["id"]), model if model in usable_models(provider) else ""
     if model:
-        provider = next(
-            (item for item in providers if model in usable_models(item)), None
-        )
-        return ("", model) if provider else ("", "")
+        matches = [item for item in providers if model in usable_models(item)]
+        if not matches:
+            return "", ""
+        # 自动接口下指定了非主接口模型时，旧版中央也能找到所属接口。
+        if any(item["id"] == config.get("active_provider") for item in matches):
+            return "", model
+        chosen = min(matches, key=lambda item: (-int(item.get("priority", 0)), item["id"]))
+        return str(chosen["id"]), model
     return "", ""

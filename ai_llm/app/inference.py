@@ -197,6 +197,10 @@ def apply_inference(payload: dict, provider: dict, config: dict, overrides: dict
 def repair_parameters(payload: dict, error: str) -> bool:
     """只处理 400/422 中明确点名的参数。每次移除一个已发送的字段，避免无限重试。"""
     error = error.lower()
+    for key in ('prompt_cache_retention', 'prompt_cache_key', 'parallel_tool_calls'):
+        if key in payload and key in error:
+            payload.pop(key)
+            return True
     if 'max_tokens' in error and 'max_tokens' in payload:
         payload['max_completion_tokens'] = payload.pop('max_tokens')
         return True

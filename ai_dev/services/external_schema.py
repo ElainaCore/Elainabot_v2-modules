@@ -1,8 +1,8 @@
 """外部工具的请求校验和 function calling 描述。"""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 
 class OperationError(ValueError):

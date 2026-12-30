@@ -80,7 +80,7 @@ class Grant:
 class GrantStore:
     """仅在框架事件循环内执行查改。文件落盘成功后再发布变更。"""
 
-    def __init__(self, data_dir=None):
+    def __init__(self, data_dir=None) -> None:
         self.path = Path(data_dir) / "external_grants.json" if data_dir else None
         self.calls = CallLog(data_dir)
         self.records: dict[str, Grant] = {}
@@ -97,15 +97,17 @@ class GrantStore:
     def commit(self, records):
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            file = tempfile.NamedTemporaryFile(
-                dir=self.path.parent, delete=False, mode="w", encoding="utf-8"
-            )
+            temporary = None
             try:
-                with file:
+                with tempfile.NamedTemporaryFile(
+                    dir=self.path.parent, delete=False, mode="w", encoding="utf-8"
+                ) as file:
+                    temporary = Path(file.name)
                     json.dump([asdict(r) for r in records.values()], file, ensure_ascii=False)
-                os.replace(file.name, self.path)
+                os.replace(temporary, self.path)
             finally:
-                Path(file.name).unlink(missing_ok=True)
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
         self.records = records
 
     def issue(self, settings, previous=None):

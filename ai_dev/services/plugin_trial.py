@@ -134,6 +134,7 @@ async def run(name, cases):
 
 if __name__ == "__main__":
     output = Path("result.json").absolute()
+    result: dict[str, object]
     try:
         cases = json.loads(Path("cases.json").read_text(encoding="utf-8"))
         check_sources(Path("plugins") / sys.argv[2])

@@ -19,7 +19,7 @@ from ..storage.repository import _safe_persist
 
 _RETENTION = 120
 _WINDOW = 200
-_STREAMS = {}
+_STREAMS: dict[str, "Stream"] = {}
 _TOPICS = {
     "subscribe_logs": "framework-health",
     "watch_errors": "plugin-debug",

@@ -6,7 +6,7 @@ import json
 import os
 from collections.abc import Callable, Mapping
 
-from .service import DEFAULT_CONFIG, normalize_config
+from .configuration import DEFAULT_CONFIG, normalize_config
 
 
 def _read_json(path: str) -> dict:
@@ -46,18 +46,20 @@ def load_ai_dev_config(
     environ: Mapping[str, str] | None = None,
 ) -> dict | None:
     """从 ai_dev 文件生成中央配置。"""
-    plugin_dir = next(
-        (
-            path for path in (
-                os.path.join(bot_root, 'plugins', 'ai_dev'),
-                os.path.join(bot_root, 'ai_dev'),
-            )
-            if os.path.isdir(path)
-        ),
-        '',
-    )
-    runtime = _read_json(os.path.join(plugin_dir, 'data', 'runtime_config.json')) if plugin_dir else {}
-    presets_data = _read_json(os.path.join(plugin_dir, 'data', 'ai_presets.json')) if plugin_dir else {}
+    # 按旧插件的查找顺序读取第一份有效的接口配置，避免已迁移的空目录遮住旧数据。
+    # 同一份配置和预设必须来自同一目录。
+    runtime: dict = {}
+    presets_data: dict = {}
+    for parts in (('plugins', 'ai_dev'), ('plugins', 'AI开发插件'), ('modules', 'ai_dev'), ('ai_dev',)):
+        data_dir = os.path.join(bot_root, *parts, 'data')
+        current = _read_json(os.path.join(data_dir, 'runtime_config.json'))
+        stored = _read_json(os.path.join(data_dir, 'ai_presets.json'))
+        entries = stored.get('presets')
+        if any(current.get(key) for key in ('base_url', 'api_key', 'model')) or (
+            isinstance(entries, list) and any(isinstance(row, dict) and row.get('id') for row in entries)
+        ):
+            runtime, presets_data = current, stored
+            break
     presets = presets_data.get('presets')
     if not isinstance(presets, list):
         presets = []

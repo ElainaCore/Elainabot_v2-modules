@@ -1,10 +1,12 @@
 import {bindAgentTools, loadAgentTools} from './agent-tools.js';
 import {
-  $, api, renderCommon, renderTestModels, saveSection as saveConfigSection,
-  setSkills, setState, state, streamApi, toast,
+  $, api, mcpTemplate, renderCommon, renderTestModels, saveSection as saveConfigSection,
+  setSkills, setState, streamApi, toast,
 } from './core.js';
-import { bindProviders, renderProviders, resetProviderExpansion } from './providers.js';
+import { addProvider, renderProviders } from './providers.js';
 import { bindLogs, loadLogs } from './logs.js';
+import { bindOperations, loadOperations, refreshTokenPreview, testInput } from './operations.js';
+import { bindWorkloads, loadWorkloads } from './workloads.js';
 
 const pages = new Set([...document.querySelectorAll('.nav button')].map(button => button.dataset.page));
 let activePage = 'overview';
@@ -25,19 +27,35 @@ function setSidebarCollapsed(collapsed, persist = true) {
   if (persist) localStorage.setItem(sidebarStorageKey, collapsed ? '1' : '0');
 }
 
+function catalogChanged() {
+  for (const page of ['logs', 'test', 'agent-tools']) {
+    loadedPages.delete(page);
+    if (pageRequests.has(page)) {
+      pageEpoch.set(page, pageEpoch.get(page) + 1);
+      pageRequests.delete(page);
+    }
+    if (activePage === page) loadPage(page, true).catch(error => toast(error.message, true));
+  }
+}
 function renderPage(page = activePage) {
-  if (page === 'providers') renderProviders(renderPage, () => loadPage('providers', true));
+  if (page === 'providers') renderProviders(catalogChanged);
   else if (page !== 'logs') renderCommon(page);
   bindItems();
 }
 function commitPage(page, epoch, apply) {
   if (pageEpoch.get(page) !== epoch) return;
   apply();
-  if (activePage === page) renderPage(page);
 }
 function pageTasks(page, epoch) {
-  const config = section => api('/config?section=' + encodeURIComponent(section)).then(data => commitPage(page, epoch, () => setState(data)));
+  const config = section => api('/config?section=' + encodeURIComponent(section)).then(data => commitPage(page, epoch, () => {
+    if (!data || typeof data !== 'object') throw new Error('配置加载失败，请刷新重试');
+    if (section === 'logs') setState({logProviders: data.providers});
+    else if (section === 'test') setState({testProviders: data.providers, testActive: data.active_provider});
+    else setState(data);
+  }));
   if (['overview', 'providers', 'context', 'test'].includes(page)) return [config(page)];
+  if (page === 'native' || page === 'usage') return [loadOperations(page)];
+  if (page === 'knowledge' || page === 'batches') return [loadWorkloads(page)];
   if (page === 'agent-tools') return [loadAgentTools()];
   if (page === 'skills') return [
     config('skills'),
@@ -50,16 +68,27 @@ function pageTasks(page, epoch) {
   })];
   return [];
 }
+function setPageReady(page, ready) {
+  const root = $('page-' + page);
+  root.inert = !ready;
+  root.setAttribute('aria-busy', String(!ready));
+  root.querySelectorAll('.save-section, #refresh-mcp, #add-mcp, #upload-skill').forEach(node => { node.disabled = !ready; });
+  if (!ready) root.querySelectorAll('#add-provider, #save-routing, .save-provider, #save-native, #budget-save').forEach(node => { node.disabled = true; });
+}
 async function loadPage(page = activePage, force = false) {
   if (!force && loadedPages.has(page)) return;
   if (!force && pageRequests.has(page)) return pageRequests.get(page);
   const epoch = (pageEpoch.get(page) || 0) + 1;
   pageEpoch.set(page, epoch);
+  loadedPages.delete(page);
+  setPageReady(page, false);
   const request = Promise.allSettled(pageTasks(page, epoch)).then(results => {
     if (pageEpoch.get(page) !== epoch) return;
     const failed = results.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
+    renderPage(page);
     loadedPages.add(page);
+    setPageReady(page, true);
   }).finally(() => {
     if (pageRequests.get(page) === request) pageRequests.delete(page);
   });
@@ -84,22 +113,16 @@ function bindItems() {
     };
   });
 }
-function addItem(key, value) {
-  setState({...state, [key]: [...(state[key] || []), value]});
-  renderPage();
-}
 function pageFromLocation() {
   const value = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
   return pages.has(value) ? value : 'overview';
 }
 function showPage(page) {
-  if (page === 'providers' && activePage !== 'providers') resetProviderExpansion();
   activePage = pages.has(page) ? page : 'overview';
   document.querySelectorAll('.nav button').forEach(button => button.classList.toggle('active', button.dataset.page === activePage));
   document.querySelectorAll('.page').forEach(section => section.classList.toggle('active', section.id === 'page-' + activePage));
   const active = document.querySelector('.nav button.active');
   $('page-title').textContent = active ? active.querySelector('span').textContent.trim() : activePage;
-  renderPage(activePage);
   if (sidebarMedia.matches) setSidebarCollapsed(true, false);
   loadPage(activePage).catch(error => toast(error.message, true));
 }
@@ -126,10 +149,18 @@ setSidebarCollapsed(sidebarMedia.matches || localStorage.getItem(sidebarStorageK
 $('reload').onclick = () => loadPage(activePage, true).then(() => {
   toast('已刷新');
 }).catch(error => toast(error.message, true));
-document.querySelectorAll('.save-section').forEach(button => button.onclick = () =>
-  saveConfigSection(button.dataset.section).then(() => { renderPage(); toast('配置已保存'); }).catch(error => toast(error.message, true))
-);
-$('add-provider').onclick = () => addItem('providers', {id: 'provider-' + Date.now(), name: '新接口', api_type: 'openai_compatible', base_url: '', api_key: '', model: '', models: [], model_priority: [], disabled_models: [], model_priority_enabled: true, priority: 50, enabled: true});
+document.querySelectorAll('.save-section').forEach(button => button.onclick = async () => {
+  const section = button.dataset.section;
+  if (!loadedPages.has(section)) return;
+  setPageReady(section, false);
+  try {
+    await saveConfigSection(section);
+    renderPage(section);
+    toast('配置已保存');
+  } catch (error) { toast(error.message, true); }
+  finally { if (loadedPages.has(section)) setPageReady(section, true); }
+});
+$('add-provider').onclick = () => addProvider(catalogChanged);
 $('skill-upload-form').onsubmit = async event => {
   event.preventDefault();
   const file = $('skill-file').files[0];
@@ -148,8 +179,9 @@ $('skill-upload-form').onsubmit = async event => {
   finally { button.disabled = false; }
 };
 $('add-mcp').onclick = () => {
-  setState({...state, mcp: {...state.mcp, servers: [...(state.mcp?.servers || []), {id: 'mcp-' + Date.now(), name: '新 MCP', endpoint: '', headers: {}, timeout: 20, enabled: true}]}});
-  renderPage();
+  $('mcp-list').querySelector('.empty')?.remove();
+  $('mcp-list').insertAdjacentHTML('beforeend', mcpTemplate({id: 'mcp-' + Date.now(), name: '新 MCP', endpoint: '', headers: {}, timeout: 20, enabled: true}));
+  bindItems();
 };
 $('refresh-mcp').onclick = async () => {
   try { await saveConfigSection('mcp'); const data = await api('/mcp/refresh', {method: 'POST'}); await loadPage('mcp', true); toast('已注册 ' + data.tools.length + ' 个 MCP 工具'); }
@@ -157,15 +189,19 @@ $('refresh-mcp').onclick = async () => {
 };
 $('test-provider').onchange = renderTestModels;
 $('run-test').onclick = async () => {
+  if (!$('test-max-tokens').reportValidity()) return;
+  const input = testInput();
+  if (!input.message) return toast('请先输入测试消息', true);
   const button = $('run-test');
   button.disabled = true;
   const result = $('test-result');
   result.textContent = '';
   let meta = '';
   try {
-    await streamApi('/test', {provider_id: $('test-provider').value, model: $('test-model').value, runtime_prompt: $('test-runtime-prompt').value, message: $('test-message').value}, payload => {
+    await streamApi('/test', input, payload => {
       const event = payload.data || payload;
       if (event.type === 'meta') {
+        refreshTokenPreview(input, event);
         meta = 'Run ' + event.run_id + '\n' + event.provider_name + ' / ' + event.model + '\n\n';
         result.textContent = meta;
       } else if (event.type === 'delta') {
@@ -185,6 +221,8 @@ $('interrupt-test').onclick = async () => {
 };
 bindLogs();
 bindAgentTools();
+bindOperations();
+bindWorkloads();
 activePage = pageFromLocation();
 if (!location.hash) history.replaceState(null, '', '#overview');
 showPage(activePage);

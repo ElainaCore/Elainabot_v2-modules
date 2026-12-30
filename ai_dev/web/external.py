@@ -16,6 +16,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from aiohttp import web
+
 from core.base.logger import EXTENSION, get_logger
 from core.plugin.web_pages import register_route, unregister_route
 from web.auth import _trust_forwarded
@@ -430,7 +431,7 @@ def _settings(data, previous=None):
     )
 
 
-def _lookup(grant_id):
+def _lookup(grant_id) -> Grant:
     grant = _store.records.get(grant_id) if isinstance(grant_id, str) else None
     if grant is None:
         raise external_tools.OperationError("密钥不存在，请刷新列表", 404)
@@ -448,15 +449,18 @@ async def _manage(request: web.Request, action: str) -> web.Response:
         data = await _json_object(request)
         old = None if action == "issue" else _lookup(data.get("grant_id"))
         if action == "delete":
+            assert old is not None
             _store.delete(old.grant_id)
             external_ws.invalidate(old.grant_id)
             _scopes.pop(old.grant_id, None)
             return _response(_access_status(request))
         if action == "revoke":
+            assert old is not None
             _save(old.revoked())
             return _response(_access_status(request))
         settings = _settings(data, old)
         if action == "update":
+            assert old is not None
             if not old.active:
                 raise external_tools.OperationError("该密钥已失效，请重新签发", 409)
             if old.protocol != settings["protocol"]:

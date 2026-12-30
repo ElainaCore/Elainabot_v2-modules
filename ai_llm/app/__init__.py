@@ -16,12 +16,13 @@ def get_service() -> AIService | None:
         manager = getattr(app, 'module_manager', None)
         if manager is None:
             return None
-        service = manager.get('ai_llm')
+        service: AIService | None = manager.get('ai_llm')
         if service is not None:
             return service
         for item in manager.list_modules():
             if str(item.get('display_name') or '').strip() == 'AI LLM 服务':
-                return manager.get(str(item.get('name') or ''))
+                service = manager.get(str(item.get('name') or ''))
+                return service
         return None
     except (AttributeError, RuntimeError):
         return None

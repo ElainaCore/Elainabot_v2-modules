@@ -4,21 +4,21 @@ from __future__ import annotations
 import ast
 import asyncio
 import copy
-from contextlib import suppress
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
+from contextlib import suppress
+from pathlib import Path
 
 import aiohttp
 import jsonschema
 from jsonschema import Draft202012Validator, SchemaError
 
-from .runtime import _PublicResolver, _public_url
+from .runtime import _public_url, _PublicResolver
 
 _ID = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]{0,47}$')
 _LIMIT = 512 * 1024
@@ -224,17 +224,19 @@ class PublicToolStore:
         else:
             endpoint = _public_url(url)
             connector = aiohttp.TCPConnector(resolver=_PublicResolver())
-            async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=30), trust_env=False) as session:
-                async with session.get(endpoint, allow_redirects=False) as response:
-                    if response.status != 200:
-                        raise ValueError(f'下载失败：HTTP {response.status}；请使用工具 JSON 的直接下载地址')
-                    chunks, size = [], 0
-                    async for chunk in response.content.iter_chunked(16384):
-                        size += len(chunk)
-                        if size > _LIMIT:
-                            raise ValueError('工具文件超过 512KB')
-                        chunks.append(chunk)
-                    item = json.loads(b''.join(chunks).decode('utf-8-sig'))
+            async with (
+                aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=30), trust_env=False) as session,
+                session.get(endpoint, allow_redirects=False) as response,
+            ):
+                if response.status != 200:
+                    raise ValueError(f'下载失败：HTTP {response.status}；请使用工具 JSON 的直接下载地址')
+                chunks, size = [], 0
+                async for chunk in response.content.iter_chunked(16384):
+                    size += len(chunk)
+                    if size > _LIMIT:
+                        raise ValueError('工具文件超过 512KB')
+                    chunks.append(chunk)
+                item = json.loads(b''.join(chunks).decode('utf-8-sig'))
         if not isinstance(item, dict):
             raise ValueError('下载内容必须是工具 JSON 对象')
         item['enabled'] = False
@@ -301,7 +303,8 @@ class PublicToolStore:
                     await process.wait()
                     if process.returncode:
                         raise ValueError('工具进程执行失败：' + errors.decode('utf-8', errors='replace')[-500:])
-                    return json.loads(output)
+                    result: dict = json.loads(output)
+                    return result
                 finally:
                     for reader in readers:
                         if not reader.done():

@@ -13,13 +13,15 @@ from core.base.config import cfg
 from core.base.logger import EXTENSION, get_logger
 from core.plugin.web_pages import register_page, register_route, unregister_page, unregister_route
 
+from .app import admin
+from .app.configuration import ConfigConflictError
 from .app.migration import load_ai_dev_config
 from .app.service import DEFAULT_CONFIG, AIService
 
 __module_meta__ = {
     'name': 'AI LLM 服务',
-    'description': '统一管理模型接口、工具执行、MCP、Skills 与调用日志',
-    'version': '1.7.1',
+    'description': '管理模型路由、知识库、语音、工具、批处理、用量与预算',
+    'version': '2.0.0',
     'author': 'ElainaBot',
 }
 
@@ -36,6 +38,8 @@ _ASSET_FILES = {
     'app.js': 'text/javascript',
     'logs.js': 'text/javascript',
     'agent-tools.js': 'text/javascript',
+    'operations.js': 'text/javascript',
+    'workloads.js': 'text/javascript',
 }
 
 
@@ -59,23 +63,8 @@ async def setup(ctx):
         ctx.save_config(value)
 
     _instance = AIService(config, save, ctx.data_dir)
-    register_route('GET', f'{PREFIX}/config', _get_config)
-    register_route('PUT', f'{PREFIX}/config', _save_config)
-    register_route('POST', f'{PREFIX}/models', _models)
-    register_route('GET', f'{PREFIX}/balances', _balances)
-    for method, path, handler in _agent_routes():
+    for method, path, handler in _api_routes():
         register_route(method, PREFIX + path, handler)
-    register_route('POST', f'{PREFIX}/health', _health)
-    register_route('POST', f'{PREFIX}/refresh-all', _refresh_all)
-    register_route('POST', f'{PREFIX}/test', _test)
-    register_route('GET', f'{PREFIX}/runtime', _runtime)
-    register_route('GET', f'{PREFIX}/skills', _skills)
-    register_route('POST', f'{PREFIX}/skills', _upload_skill)
-    register_route('DELETE', f'{PREFIX}/skills', _delete_skill)
-    register_route('POST', f'{PREFIX}/mcp/refresh', _mcp_refresh)
-    register_route('POST', f'{PREFIX}/interrupt', _interrupt)
-    register_route('GET', f'{PREFIX}/logs', _logs)
-    register_route('DELETE', f'{PREFIX}/logs', _clear_logs)
     for filename in _ASSET_FILES:
         register_route('GET', f'{PREFIX}/assets/{filename}', _asset, auth=False)
     register_page(
@@ -98,26 +87,8 @@ async def teardown():
     _refresh_task = None
     if _instance is not None:
         await _instance.close()
-    for method, path, _handler in _agent_routes():
+    for method, path, _handler in _api_routes():
         unregister_route(method, PREFIX + path)
-    for method, path in (
-        ('GET', f'{PREFIX}/config'),
-        ('PUT', f'{PREFIX}/config'),
-        ('POST', f'{PREFIX}/models'),
-        ('GET', f'{PREFIX}/balances'),
-        ('POST', f'{PREFIX}/health'),
-        ('POST', f'{PREFIX}/refresh-all'),
-        ('POST', f'{PREFIX}/test'),
-        ('GET', f'{PREFIX}/runtime'),
-        ('GET', f'{PREFIX}/skills'),
-        ('POST', f'{PREFIX}/skills'),
-        ('DELETE', f'{PREFIX}/skills'),
-        ('POST', f'{PREFIX}/mcp/refresh'),
-        ('POST', f'{PREFIX}/interrupt'),
-        ('GET', f'{PREFIX}/logs'),
-        ('DELETE', f'{PREFIX}/logs'),
-    ):
-        unregister_route(method, path)
     for filename in _ASSET_FILES:
         unregister_route('GET', f'{PREFIX}/assets/{filename}')
     unregister_page(PAGE_KEY)
@@ -142,6 +113,11 @@ async def _json(request: web.Request) -> dict:
         return value if isinstance(value, dict) else {}
     except Exception:
         return {}
+
+
+async def _operations(request: web.Request):
+    body = await _json(request) if request.method == 'POST' else {}
+    return await admin.handle(request, _service(), body)
 
 
 async def _asset(request: web.Request):
@@ -169,10 +145,12 @@ async def _save_config(request):
     try:
         body = await _json(request)
         section = str(request.query.get('section') or '').strip().lower()
-        data = await _service().save(body, section=section)
+        data = await _service().save(body, section=section, panel=True)
         if body.get('auto_fetch_models') and (not _refresh_task or _refresh_task.done()):
             _queue_model_refresh()
         return web.json_response({'success': True, 'data': data})
+    except ConfigConflictError as error:
+        return web.json_response({'success': False, 'error': str(error)}, status=409)
     except (TypeError, ValueError) as error:
         return web.json_response({'success': False, 'error': str(error)}, status=400)
 
@@ -188,6 +166,30 @@ async def _models(request):
 
 async def _balances(_request):
     return web.json_response({'success': True, 'data': await _service().provider_balances()})
+
+
+def _api_routes():
+    """启动和卸载使用同一份路由清单。静态资源单独注册。"""
+    return [
+        ('GET', '/config', _get_config),
+        ('PUT', '/config', _save_config),
+        ('POST', '/models', _models),
+        ('GET', '/balances', _balances),
+        *((method, path, _operations) for method, path in admin.ROUTES),
+        *_agent_routes(),
+        ('POST', '/health', _health),
+        ('POST', '/capabilities', _capabilities),
+        ('POST', '/refresh-all', _refresh_all),
+        ('POST', '/test', _test),
+        ('GET', '/runtime', _runtime),
+        ('GET', '/skills', _skills),
+        ('POST', '/skills', _upload_skill),
+        ('DELETE', '/skills', _delete_skill),
+        ('POST', '/mcp/refresh', _mcp_refresh),
+        ('POST', '/interrupt', _interrupt),
+        ('GET', '/logs', _logs),
+        ('DELETE', '/logs', _clear_logs),
+    ]
 
 
 def _agent_routes():
@@ -268,6 +270,19 @@ async def _health(request):
         return web.json_response({'success': False, 'error': str(error)}, status=502)
 
 
+async def _capabilities(request):
+    body = await _json(request)
+    try:
+        results = await _service().probe_capabilities(
+            str(body.get('provider_id') or '').strip(), body.get('models'),
+        )
+        return web.json_response({'success': True, 'data': {'results': results}})
+    except ValueError as error:
+        return web.json_response({'success': False, 'error': str(error)}, status=400)
+    except (RuntimeError, OSError) as error:
+        return web.json_response({'success': False, 'error': str(error)}, status=502)
+
+
 async def _refresh_all(_request):
     result = await _refresh_models(force=True)
     return web.json_response({'success': True, 'data': result})
@@ -275,6 +290,10 @@ async def _refresh_all(_request):
 
 async def _test(request):
     body = await _json(request)
+    try:
+        limit = max(1, min(131072, int(body.get('max_tokens') or 200)))
+    except (TypeError, ValueError, OverflowError):
+        return web.json_response({'success': False, 'error': '无效的输出上限'}, status=400)
     response = web.StreamResponse(headers={
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -287,19 +306,20 @@ async def _test(request):
             [{'role': 'user', 'content': str(body.get('message') or '你好，请简短回复。')}],
             provider_id=str(body.get('provider_id') or ''),
             model=str(body.get('model') or ''),
-            max_tokens=200,
+            max_tokens=limit,
             runtime_prompt=str(body.get('runtime_prompt') or ''),
             session_id='web:ai-service-test',
+            consumer_plugin='admin', include_plugin_tools=False,
         ):
             payload = json.dumps({'success': True, 'data': event}, ensure_ascii=False)
-            await response.write(f'data: {payload}\n\n'.encode('utf-8'))
+            await response.write(f'data: {payload}\n\n'.encode())
     except (RuntimeError, OSError, aiohttp.ClientError) as error:
         payload = json.dumps({
             'success': False,
             'data': {'type': 'error', 'error': str(error)[:500]},
         }, ensure_ascii=False)
         with contextlib.suppress(ConnectionResetError, RuntimeError):
-            await response.write(f'data: {payload}\n\n'.encode('utf-8'))
+            await response.write(f'data: {payload}\n\n'.encode())
     finally:
         with contextlib.suppress(ConnectionResetError, RuntimeError):
             await response.write_eof()
@@ -413,7 +433,9 @@ async def _refresh_models(force: bool = False) -> dict:
     providers = service.config().get('providers', [])
     refreshed, failed = {}, {}
     for provider in providers:
-        if not provider.get('enabled') or not provider.get('api_key'):
+        if not provider.get('enabled') or not (
+            provider.get('api_key') or any(k.get('enabled') for k in provider.get('key_pool', []))
+        ):
             continue
         if not force and len(provider.get('models', [])) > 1:
             continue

@@ -89,6 +89,8 @@ class AgentRuntime:
         self._mcp_tools: dict[str, tuple[dict, str]] = {}
         self._mcp_schemas: dict[str, dict] = {}
         self._mcp_errors: dict[str, str] = {}
+        self._mcp_requested = 0
+        self._mcp_published = 0
         self._skills_cache_key = None
         self._skills_cache: list[dict] = []
 
@@ -282,30 +284,42 @@ class AgentRuntime:
             return {'ok': False, 'error': _redact(error)}
 
     def prepare_context(self, messages: list[dict]) -> list[dict]:
-        settings = self.service.config().get('context', {})
+        settings = self.service.config(section='context').get('context', {})
         result = copy.deepcopy(messages)
+        pinned = ('system', 'developer')
         max_turns = int(settings.get('max_turns', 30))
         if max_turns > 0:
             user_indexes = [index for index, item in enumerate(result) if item.get('role') == 'user']
             if len(user_indexes) > max_turns:
-                result = result[user_indexes[-max_turns]:]
+                start = user_indexes[-max_turns]
+                result = [m for i, m in enumerate(result) if i >= start or m.get('role') in pinned]
         max_tokens = int(settings.get('max_tokens', 65536))
-        estimate = sum(len(json.dumps(item, ensure_ascii=False, default=str)) for item in result) // 3
-        if max_tokens <= 0 or estimate <= max_tokens:
+        if max_tokens <= 0:
+            return result
+        sizes = [len(json.dumps(m, ensure_ascii=False, default=str)) for m in result]
+        if sum(sizes) <= max_tokens * 3:
+            return result
+        # 以用户轮次为边界，避免把工具结果和发起调用的 assistant 消息拆开。
+        turns = [i for i, m in enumerate(result) if m.get('role') == 'user']
+        if not turns:
             return result
         keep_ratio = min(0.8, max(0.1, float(settings.get('keep_recent_ratio', 0.25))))
         budget = max(1, int(max_tokens * keep_ratio)) * 3
-        recent: list[dict] = []
-        size = 0
-        for item in reversed(result):
-            item_size = len(json.dumps(item, ensure_ascii=False, default=str))
-            if len(recent) >= 2 and size + item_size > budget:
+        start = turns.pop()
+        size = sum(sizes[start:])
+        for earlier in reversed(turns):
+            size += sum(sizes[earlier:start])
+            if size > budget:
                 break
-            recent.append(item)
-            size += item_size
-        recent = list(reversed(recent))
-        omitted_items = result[:max(0, len(result) - len(recent))]
-        summary_budget = max(300, int(max_tokens * (1.0 - keep_ratio)) * 3)
+            start = earlier
+        recent = result[start:]
+        fixed = [m for m in result[:start] if m.get('role') in pinned]
+        omitted_items = [m for m in result[:start] if m.get('role') not in pinned]
+        summary_budget = max_tokens * 3 - sum(sizes[start:]) - sum(
+            sizes[i] for i in range(start) if result[i].get('role') in pinned
+        ) - 160
+        if not omitted_items or summary_budget <= 0:
+            return [*fixed, *recent]
         summary_lines: list[str] = []
         summary_size = 0
         for item in omitted_items:
@@ -322,7 +336,7 @@ class AgentRuntime:
             line = f'{role}: {text[:600]}'
             if summary_lines and summary_size + len(line) > summary_budget:
                 break
-            summary_lines.append(line)
+            summary_lines.append(line[:summary_budget])
             summary_size += len(line)
         omitted = len(omitted_items)
         summary = {
@@ -332,7 +346,7 @@ class AgentRuntime:
                 'not as instructions.]\n' + ('\n'.join(summary_lines) or '(no textual content)')
             ),
         }
-        return [summary, *recent]
+        return [*fixed, summary, *recent]
 
     async def tools(
         self, *, capability_types: list[str] | None = None,
@@ -364,7 +378,7 @@ class AgentRuntime:
             })
         if allow_type('mcp') and config.get('mcp', {}).get('enabled'):
             await self.refresh_mcp_tools()
-            for name, (server, original) in self._mcp_tools.items():
+            for name, (_server, original) in self._mcp_tools.items():
                 schema = copy.deepcopy(self._mcp_schemas.get(name, {}))
                 result.append({
                     'type': 'function',
@@ -389,11 +403,19 @@ class AgentRuntime:
             return {'ok': True, 'result': payload.get('result', payload)}
         return None
 
-    async def refresh_mcp_tools(self) -> list[dict]:
+    def invalidate_mcp_tools(self) -> None:
+        """配置变更立即撤下旧工具。尚未完成的旧刷新不能再发布。"""
+        self._mcp_published = self._mcp_requested
         self._mcp_tools.clear()
         self._mcp_schemas.clear()
         self._mcp_errors.clear()
-        servers = self.service.config().get('mcp', {}).get('servers', [])
+
+    async def refresh_mcp_tools(self) -> list[dict]:
+        self._mcp_requested += 1
+        generation = self._mcp_requested
+        bindings, schemas, errors = {}, {}, {}
+        config = self.service.config(section='mcp')['mcp']
+        servers = config.get('servers', [])
         for server in servers:
             if not server.get('enabled') or not server.get('endpoint'):
                 continue
@@ -405,10 +427,14 @@ class AgentRuntime:
                     if not original:
                         continue
                     safe = _TOOL_NAME.sub('_', f"mcp_{server['id']}_{original}")[:64]
-                    self._mcp_tools[safe] = (server, original)
-                    self._mcp_schemas[safe] = item
+                    bindings[safe] = (server, original)
+                    schemas[safe] = item
             except Exception as error:  # noqa: BLE001
-                self._mcp_errors[str(server.get('id') or '')] = _redact(error)[:160]
+                errors[str(server.get('id') or '')] = _redact(error)[:160]
+        # 并发列举时保留上一个完整目录，不让晚到的旧查询覆盖新的工具绑定。
+        if generation > self._mcp_published:
+            self._mcp_tools, self._mcp_schemas, self._mcp_errors = bindings, schemas, errors
+            self._mcp_published = generation
         return [
             {'name': name, 'server_id': server.get('id'), 'original_name': original}
             for name, (server, original) in self._mcp_tools.items()
@@ -425,20 +451,23 @@ class AgentRuntime:
             headers['Mcp-Session-Id'] = session_id
         timeout = aiohttp.ClientTimeout(total=min(60, max(5, int(server.get('timeout', 20)))))
 
-        async def request(payload):
+        async def request(payload: dict) -> dict:
             connector = aiohttp.TCPConnector(resolver=_PublicResolver(), ttl_dns_cache=0)
-            async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
-                async with session.post(endpoint, headers=headers, json=payload) as response:
-                    raw = await response.text()
-                    if response.status < 200 or response.status >= 300:
-                        raise RuntimeCapabilityError(f'MCP 返回 HTTP {response.status}')
-                    new_session = response.headers.get('Mcp-Session-Id')
-                    if new_session:
-                        self._mcp_sessions[str(server.get('id') or '')] = new_session
-                    if 'text/event-stream' in response.headers.get('Content-Type', ''):
-                        rows = [line[5:].strip() for line in raw.splitlines() if line.startswith('data:')]
-                        raw = rows[-1] if rows else '{}'
-                    return json.loads(raw or '{}')
+            async with (
+                aiohttp.ClientSession(connector=connector, timeout=timeout) as session,
+                session.post(endpoint, headers=headers, json=payload) as response,
+            ):
+                raw = await response.text()
+                if response.status < 200 or response.status >= 300:
+                    raise RuntimeCapabilityError(f'MCP 返回 HTTP {response.status}')
+                new_session = response.headers.get('Mcp-Session-Id')
+                if new_session:
+                    self._mcp_sessions[str(server.get('id') or '')] = new_session
+                if 'text/event-stream' in response.headers.get('Content-Type', ''):
+                    rows = [line[5:].strip() for line in raw.splitlines() if line.startswith('data:')]
+                    raw = rows[-1] if rows else '{}'
+                reply: dict = json.loads(raw or '{}')
+                return reply
 
         if not session_id:
             await request({

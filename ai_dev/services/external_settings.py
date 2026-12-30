@@ -156,18 +156,14 @@ def _save(path, original, parsed, values, preview):
     for parts, value in values.items():
         parent = expected
         for key in parts[:-1]:
-            if isinstance(parent, dict):
-                parent = parent.setdefault(key, {})
-            else:
-                parent = parent[key]
+            parent = parent.setdefault(key, {}) if isinstance(parent, dict) else parent[key]
         parent[parts[-1]] = value
     is_json = path.suffix.lower() == ".json"
-    if is_json:
-        rendered = (
-            json.dumps(expected, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-        )
-    else:
-        rendered = _yaml_edit(text, nodes, values)
+    rendered = (
+        json.dumps(expected, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        if is_json
+        else _yaml_edit(text, nodes, values)
+    )
     proposed = rendered.encode(
         "utf-8-sig" if original.startswith(b"\xef\xbb\xbf") else "utf-8"
     )

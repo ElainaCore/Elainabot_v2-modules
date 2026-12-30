@@ -49,7 +49,7 @@ function closeDetail(clearSelection = true) {
 function syncProviders() {
   const node = $('log-filter-provider');
   const selected = node.value;
-  node.innerHTML = '<option value="">全部接口</option>' + (state.providers || []).map(item => `<option value="${esc(item.id)}">${esc(item.name || item.id)}</option>`).join('');
+  node.innerHTML = '<option value="">全部接口</option>' + (state.logProviders || []).map(item => `<option value="${esc(item.id)}">${esc(item.name || item.id)}</option>`).join('');
   node.value = selected;
 }
 
@@ -92,15 +92,29 @@ function renderList() {
   });
 }
 
+function tokenFacts(usage) {
+  // 各协议使用不同的计数名称。同一次调用中的别名不能相加。
+  const count = (...keys) => {
+    const values = keys.map(key => usage?.[key]).filter(n => /^\d+$/.test(n)).map(Number).filter(Number.isFinite);
+    return values.find(value => value > 0) ?? values.find(value => value === 0);
+  };
+  const input = count('prompt_tokens', 'input_tokens', 'promptTokenCount');
+  const output = count('completion_tokens', 'output_tokens', 'candidatesTokenCount');
+  const reported = count('total_tokens', 'totalTokenCount');
+  const total = reported || (input != null && output != null ? input + output + (count('thoughtsTokenCount') || 0) : reported);
+  return [['总计', total], ['输入', input], ['输出', output]].filter(([, n]) => n != null)
+    .map(([label, n]) => `<span>${label} ${fmtNumber(n)} Token</span>`).join('') || '<span>Token 未提供</span>';
+}
+
 function renderDetail(record) {
   const box = $('log-detail');
   if (!record) {
     box.innerHTML = '<div class="empty">选择一条调用记录查看已保存的脱敏数据</div>';
     return;
   }
-  const attempts = (record.attempts || []).map((attempt, index) => `<details class="attempt"><summary class="attempt-head"><b>请求 ${index + 1} · ${esc(attempt.provider_name || attempt.provider_id)} / ${esc(attempt.model)}</b>${badge(attempt.status)}</summary><div class="attempt-body"><div class="log-facts"><span>HTTP ${esc(attempt.http_status ?? '-')}</span><span>首字 ${esc(fmtMs(attempt.ttfb_ms))}</span><span>耗时 ${esc(fmtMs(attempt.duration_ms))}</span><span>速度 ${attempt.tokens_per_second == null ? '-' : esc(`${attempt.tokens_per_second} token/s`)}</span><span>请求 ${esc(fmtBytes(attempt.request_bytes))}</span><span>响应 ${esc(fmtBytes(attempt.response_bytes))}</span></div>${section('请求地址与请求头', { endpoint: endpointPath(attempt.endpoint), headers: attempt.request_headers })}${section('请求正文', attempt.request)}${section('响应头', attempt.response_headers)}${section('响应正文', attempt.response)}${attempt.error ? `<pre class="log-error">${esc(attempt.error)}</pre>` : ''}</div></details>`).join('');
+  const attempts = (record.attempts || []).map((attempt, index) => `<details class="attempt"><summary class="attempt-head"><b>请求 ${index + 1} · ${esc(attempt.provider_name || attempt.provider_id)} / ${esc(attempt.model)}</b>${badge(attempt.status)}</summary><div class="attempt-body"><div class="log-facts"><span>HTTP ${esc(attempt.http_status ?? '-')}</span><span>首字 ${esc(fmtMs(attempt.ttfb_ms))}</span><span>耗时 ${esc(fmtMs(attempt.duration_ms))}</span><span>速度 ${attempt.tokens_per_second == null ? '-' : esc(`${attempt.tokens_per_second} token/s`)}</span><span>请求 ${esc(fmtBytes(attempt.request_bytes))}</span><span>响应 ${esc(fmtBytes(attempt.response_bytes))}</span>${tokenFacts(attempt.usage)}</div>${section('请求地址与请求头', { endpoint: endpointPath(attempt.endpoint), headers: attempt.request_headers })}${section('请求正文', attempt.request)}${section('响应头', attempt.response_headers)}${section('响应正文', attempt.response)}${attempt.error ? `<pre class="log-error">${esc(attempt.error)}</pre>` : ''}</div></details>`).join('');
   const tools = (record.tools || []).map((tool, index) => `<details class="attempt tool-attempt"><summary class="attempt-head"><b>工具 ${index + 1} · ${esc(tool.name)}</b>${badge(tool.status)}</summary><div class="attempt-body"><div class="log-facts"><span>耗时 ${esc(fmtMs(tool.duration_ms))}</span></div>${section('调用参数', tool.arguments)}${section('执行结果', tool.result)}${tool.error ? `<pre class="log-error">${esc(tool.error)}</pre>` : ''}</div></details>`).join('');
-  box.innerHTML = `<div class="log-detail-head"><div><h3>${esc(record.run_id)}</h3><p>${esc(fmtTime(record.started_at))} · ${esc(record.session_id || '无会话')} · ${esc(record.consumer_plugin || record.kind)}</p></div>${badge(record.status)}</div><div class="log-facts prominent"><span>总耗时 ${esc(fmtMs(record.duration_ms))}</span><span>首字 ${esc(fmtMs(record.ttfb_ms))}</span><span>速度 ${record.tokens_per_second == null ? '-' : esc(`${record.tokens_per_second} token/s`)}</span><span>请求 ${record.attempts?.length || 0} 次</span><span>工具 ${record.tools?.length || 0} 次</span></div>${record.error ? `<pre class="log-error">${esc(record.error)}</pre>` : ''}${section('调用入口参数', record.request)}${attempts || '<div class="empty">没有上游请求记录</div>'}${tools ? `<h3 class="log-subtitle">工具调用</h3>${tools}` : ''}${section('最终响应', record.response)}${section('运行事件', record.events || [])}`;
+  box.innerHTML = `<div class="log-detail-head"><div><h3>${esc(record.run_id)}</h3><p>${esc(fmtTime(record.started_at))} · ${esc(record.session_id || '无会话')} · ${esc(record.consumer_plugin || record.kind)}</p></div>${badge(record.status)}</div><div class="log-facts prominent"><span>总耗时 ${esc(fmtMs(record.duration_ms))}</span><span>首字 ${esc(fmtMs(record.ttfb_ms))}</span><span>速度 ${record.tokens_per_second == null ? '-' : esc(`${record.tokens_per_second} token/s`)}</span><span>请求 ${record.attempts?.length || 0} 次</span><span>工具 ${record.tools?.length || 0} 次</span>${tokenFacts(record.usage)}</div>${record.error ? `<pre class="log-error">${esc(record.error)}</pre>` : ''}${section('调用入口参数', record.request)}${attempts || '<div class="empty">没有上游请求记录</div>'}${tools ? `<h3 class="log-subtitle">工具调用</h3>${tools}` : ''}${section('最终响应', record.response)}${section('运行事件', record.events || [])}`;
 }
 
 export async function loadDetail(id) {

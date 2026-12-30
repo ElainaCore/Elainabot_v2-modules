@@ -18,6 +18,7 @@ async def aidev_chat(messages: list[dict], model: str = "", **kwargs) -> dict:
         provider_id=provider_id,
         model=selected_model,
         temperature=kwargs.get("temperature"),
+        **central.reasoning_options(service, aiconfig.reasoning_effort()),
     )
     return {
         "choices": [{"message": {"role": "assistant", "content": result["text"]}}],

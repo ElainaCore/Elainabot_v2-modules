@@ -46,7 +46,10 @@ export async function streamApi(path, body, onEvent) {
   buffer += decoder.decode();
   if (buffer.trim()) consume(buffer);
 }
-export function setState(value) { state = {...state, ...(value || {})}; return state; }
+export function setState(value) {
+  state = {...state, ...value, revisions: {...state.revisions, ...value?.revisions}};
+  return state;
+}
 export function setSkills(value) { skills = Array.isArray(value) ? value : []; }
 export function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 export function toast(message, error = false) {
@@ -86,9 +89,9 @@ export function modelPolicyFields(provider) {
       + '<small id="' + id + '-hint">' + policy.hint + '</small></div>';
   }).join('');
 }
-export function providerOptions(current = '', allowAuto = false) {
+export function providerOptions(current = '', allowAuto = false, providers = state.providers) {
   let result = allowAuto ? '<option value="">自动选择</option>' : '';
-  result += (state.providers || []).filter(item => item.enabled).map(item =>
+  result += (providers || []).filter(item => item.enabled && !item.draft).map(item =>
     '<option value="' + esc(item.id) + '"' + (item.id === current ? ' selected' : '') + '>' + esc(item.name) + '</option>'
   ).join('');
   return result;
@@ -106,7 +109,9 @@ export function readItems(selector) {
     card.querySelectorAll('[data-key]').forEach(input => {
       let value = input.type === 'checkbox' ? input.checked : input.value.trim();
       if (input.dataset.key === 'headers') {
-        try { value = JSON.parse(value || '{}'); } catch (_) { value = {}; }
+        try { value = JSON.parse(value || '{}'); }
+        catch (_) { throw new Error('MCP 请求头 JSON 格式有误，请检查后重试'); }
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('MCP 请求头必须是 JSON 对象');
         if (input.dataset.headersSet === '1') item.headers_set = true;
       }
       if (['priority', 'timeout'].includes(input.dataset.key)) value = Number(value);
@@ -151,17 +156,21 @@ export function renderCommon(page = 'overview') {
     $('mcp_enabled').checked = !!state.mcp?.enabled;
     $('mcp-list').innerHTML = (state.mcp?.servers || []).map(mcpTemplate).join('') || '<div class="empty">尚未配置 MCP Server</div>';
   } else if (page === 'test') {
-    $('test-provider').innerHTML = providerOptions(state.active_provider);
-    $('test-provider').value = state.active_provider || '';
+    $('test-provider').innerHTML = providerOptions(state.testActive, false, state.testProviders || []);
+    $('test-provider').value = state.testActive || '';
     renderTestModels();
   }
 }
 export function renderTestModels() {
-  const provider = (state.providers || []).find(item => item.id === $('test-provider').value);
+  const provider = (state.testProviders || []).find(item => item.id === $('test-provider').value);
   const models = provider ? orderedModels(provider).filter(model => !(provider.disabled_models || []).includes(model)) : [];
   $('test-model').innerHTML = '<option value="">默认 / 自动</option>' + models.map(model => '<option value="' + esc(model) + '">' + esc(model) + '</option>').join('');
 }
 export async function loadConfig(section = 'overview') {
   return setState(await api('/config?section=' + encodeURIComponent(section)));
 }
-export async function saveSection(section) { setState(await api('/config?section=' + encodeURIComponent(section), {method: 'PUT', body: JSON.stringify(sectionPayload(section))})); }
+export async function saveSection(section) {
+  const revisions = {[section]: state.revisions?.[section]};
+  const body = {...sectionPayload(section), revisions};
+  setState(await api('/config?section=' + encodeURIComponent(section), {method: 'PUT', body: JSON.stringify(body)}));
+}

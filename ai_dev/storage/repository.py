@@ -55,7 +55,7 @@ class AIStore:
         os.makedirs(data_dir, exist_ok=True)
         self._sessions_file = os.path.join(data_dir, "sessions.json")
         self._events_file = os.path.join(data_dir, "events.jsonl")
-        self._sessions: dict = {}  # 会话号对应编号、标题、创建时间、更新时间和消息列表
+        self._sessions: dict[str, dict] = {}  # 会话号对应编号、标题、创建时间、更新时间和消息列表
         self._events: deque = deque(maxlen=_MAX_EVENTS)
         self._subscribers: set = set()  # asyncio.Queue 集合 (SSE)
         self._seq = 0
@@ -127,6 +127,8 @@ class AIStore:
         if not sess:
             return False
         sess["messages"] = [m for m in sess["messages"] if m.get("role") == "system"]
+        # 面板从事件流还原工具和消息。清空会话时保留调用日志，但不再回放旧事件。
+        sess["cleared_event_seq"] = self._seq
         sess["updated"] = time.time()
         self._save_sessions()
         return True
@@ -193,6 +195,9 @@ class AIStore:
         if self._events:
             self._seq = self._events[-1].get("seq", 0)
             self._compact_event_file()
+        # 清空前的最后一条事件可能是未落盘的 delta，重启后序号也不能回退。
+        for session in self._sessions.values():
+            self._seq = max(self._seq, session.get("cleared_event_seq", 0))
 
     def _compact_event_file(self):
         """启动时把事件文件压实为内存保留的最近事件"""
@@ -237,10 +242,12 @@ class AIStore:
         """返回某会话的非 delta 事件, 用于刷新后重建调用时间线"""
         if not sid:
             return []
+        cleared = self._sessions.get(sid, {}).get("cleared_event_seq", 0)
         items = [
             e
             for e in list(self._events)
             if e.get("session_id") == sid and e["type"] != "delta"
+            and (not cleared or e.get("seq", 0) > cleared)
         ]
         return items[-limit:]
 

@@ -14,12 +14,16 @@
       <div class="nav-caption">工作空间</div><nav class="nav" aria-label="AI LLM 服务导航">
         <button class="active" data-page="overview"><i>01</i><span>概览</span></button>
         <button data-page="providers"><i>02</i><span>模型服务</span></button>
+        <button data-page="native"><i></i><span>扩展能力</span></button>
         <button data-page="context"><i>03</i><span>上下文</span></button>
+        <button data-page="knowledge"><i></i><span>知识库</span></button>
+        <button data-page="batches"><i></i><span>批处理</span></button>
         <button data-page="agent-tools"><i>04</i><span>Agent 工具</span></button>
         <button data-page="skills"><i>05</i><span>Skills</span></button>
         <button data-page="mcp"><i>06</i><span>MCP 服务</span></button>
         <button data-page="test"><i>08</i><span>流式测试</span></button>
         <button data-page="logs"><i>09</i><span>调用日志</span></button>
+        <button data-page="usage"><i></i><span>用量与预算</span></button>
       </nav>
       <div class="service-state"><span class="pulse"></span><span>服务运行中</span></div>
     </aside>
@@ -31,7 +35,7 @@
       <div class="content">
         <section class="page active" id="page-overview">
           <div class="metrics"><div class="metric primary"><span>已启用接口</span><b id="m-providers">0</b></div><div class="metric success"><span>可用模型</span><b id="m-models">0</b></div><div class="metric warning"><span>运行中任务</span><b id="m-runs">0</b></div><div class="metric"><span>MCP 工具</span><b id="m-tools">0</b></div></div>
-          <div class="panel"><div class="panel-head"><div><h2>全局运行策略</h2><p>统一控制模型调用与故障切换</p></div><button class="btn primary save-section" data-section="overview">保存概览</button></div><div class="panel-body"><div class="switches two"><label class="switch"><span><b>启用 LLM 服务</b><small>允许插件调用统一服务</small></span><input type="checkbox" id="enabled"></label><label class="switch"><span><b>自动故障切换</b><small>按接口和模型优先级重试</small></span><input type="checkbox" id="auto_switch"></label><label class="switch"><span><b>自动获取模型</b><small>启动时同步接口模型列表</small></span><input type="checkbox" id="auto_fetch_models"></label><label class="switch"><span><b>记录调用正文</b><small>默认关闭；开启后仍脱敏密钥与私网地址</small></span><input type="checkbox" id="audit_include_content"></label></div>
+          <div class="panel"><div class="panel-head"><div><h2>全局运行策略</h2><p>统一控制模型调用与故障切换</p></div><button class="btn primary save-section" data-section="overview">保存概览</button></div><div class="panel-body"><div class="switches two"><label class="switch"><span><b>启用 LLM 服务</b><small>允许插件调用统一服务</small></span><input type="checkbox" id="enabled"></label><label class="switch"><span><b>自动故障切换</b><small>按接口和模型优先级重试</small></span><input type="checkbox" id="auto_switch"></label><label class="switch"><span><b>自动获取模型</b><small>启动时同步接口模型列表</small></span><input type="checkbox" id="auto_fetch_models"></label><label class="switch"><span><b>记录调用正文</b><small>默认关闭。关闭并保存后会清除旧日志正文。开启时仍会脱敏密钥与私网地址。</small></span><input type="checkbox" id="audit_include_content"></label></div>
             <div class="grid two model-policy" id="model-policy"></div>
             <div class="grid two" style="margin-top:12px">
               <div class="field"><label>温度</label><input id="temperature" type="number" min="0" max="2" step="0.1"></div>
@@ -41,7 +45,22 @@
             </div>
           </div></div>
         </section>
-        <section class="page" id="page-providers"><div class="panel"><div class="panel-head"><div><h2>模型服务</h2><p>每个接口独立保存；拖动模型卡片调整优先级</p></div><button class="btn primary" id="add-provider" type="button">添加接口</button></div><div class="panel-body"><div class="provider-list" id="provider-list"></div></div></div></section>
+        <section class="page" id="page-providers">
+          <div class="panel routing-panel">
+            <div class="panel-head">
+              <div><h2 id="routing-title">智能路由</h2><p>按任务和模型能力自动选择。未检测的模型仍可参与，插件手动指定的模型优先。</p></div>
+              <div class="actions">
+                <label class="switch routing-toggle"><span id="routing-status">已开启</span><input id="smart-routing" type="checkbox" aria-labelledby="routing-title"></label>
+                <button class="btn primary" id="save-routing" type="button" disabled>保存路由</button>
+              </div>
+            </div>
+            <fieldset id="task-routes" class="panel-body" aria-label="各任务首选接口和模型"></fieldset>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><h2>模型服务</h2><p>每个接口独立保存。测活只检查已启用的模型，不改排序。勾选或拖动后保存接口即可调整。</p></div><button class="btn primary" id="add-provider" type="button">添加接口</button></div>
+            <div class="panel-body"><div class="provider-list" id="provider-list"></div></div>
+          </div>
+        </section>
         <section class="page" id="page-context">
           <div class="panel"><div class="panel-head"><div><h2>运行时 Prompt</h2><p>动态注入到每次 LLM 请求最前方</p></div><button class="btn primary save-section" data-section="context">保存上下文</button></div><div class="panel-body"><div class="field"><textarea id="runtime_prompt" placeholder="输入全局运行时约束"></textarea></div></div></div>
           <div class="panel"><div class="panel-head"><div><h2>上下文管理</h2><p>按轮次和估算 Token 自动压缩</p></div></div><div class="panel-body"><div class="grid"><div class="field"><label>最大上下文 Token</label><input id="context_max_tokens" type="number" min="0" max="2000000"></div><div class="field"><label>最大对话轮次</label><input id="context_max_turns" type="number" min="0" max="1000"></div><div class="field"><label>精确保留比例</label><input id="context_keep_ratio" type="number" min="0.1" max="0.8" step="0.05"></div></div><label class="switch compact" style="margin-top:12px"><span><b>自动上下文压缩</b><small>超限后保留最近内容</small></span><input type="checkbox" id="context_compress"></label></div></div>
@@ -61,8 +80,94 @@
           </div></div>
         </section>
         <section class="page" id="page-skills"><div class="panel"><div class="panel-head"><div><h2>中央 Skills</h2><p>上传 SKILL.md 或包含单个 SKILL.md 的 ZIP，调用时按需读取</p></div><div class="actions"><label class="switch compact"><span><b>启用</b></span><input type="checkbox" id="skills_enabled"></label><button class="btn primary save-section" data-section="skills">保存 Skills</button></div></div><div class="panel-body"><form class="skill-upload" id="skill-upload-form"><div class="field"><label>Skill 文件</label><input id="skill-file" type="file" accept=".md,.zip,text/markdown,application/zip" required></div><div class="field"><label>Skill ID（可选）</label><input id="skill-upload-id" maxlength="64" placeholder="留空时读取 frontmatter 或文件名"></div><button class="btn primary" id="upload-skill" type="submit">上传</button></form><div class="skill-list" id="skill-list"></div></div></div></section>
-        <section class="page" id="page-mcp"><div class="panel"><div class="panel-head"><div><h2>中央 MCP Servers</h2><p>HTTPS Streamable HTTP，工具自动注册到模型运行时</p></div><div class="actions"><button class="btn save-section" data-section="mcp">保存 MCP</button><button class="btn" id="refresh-mcp" type="button">连接测试</button><button class="btn primary" id="add-mcp" type="button">添加服务</button></div></div><div class="panel-body"><label class="switch compact" style="margin-bottom:12px"><span><b>启用 MCP</b></span><input type="checkbox" id="mcp_enabled"></label><div class="item-list" id="mcp-list"></div></div></div></section>
-        <section class="page" id="page-test"><div class="panel"><div class="panel-head"><div><h2>流式接口测试</h2><p>上游 SSE 分片会立即显示，不等待完整响应</p></div></div><div class="panel-body"><div class="grid"><div class="field"><label>接口</label><select id="test-provider"></select></div><div class="field"><label>模型</label><select id="test-model"></select></div><div class="field"><label>临时运行时 Prompt</label><input id="test-runtime-prompt"></div></div><div class="field" style="margin-top:12px"><label>消息</label><textarea id="test-message">你好，请简短说明当前模型与可用能力。</textarea></div><div class="actions" style="margin-top:12px"><button class="btn primary" id="run-test" type="button">开始流式测试</button><button class="btn danger" id="interrupt-test" type="button">中断</button></div><pre class="result" id="test-result">等待运行</pre></div></div></section>
+        <section class="page" id="page-mcp"><div class="panel"><div class="panel-head"><div><h2>中央 MCP Servers</h2><p>保留星号即可沿用已保存的请求头。修改值可替换，删除对应字段可移除。</p></div><div class="actions"><button class="btn save-section" data-section="mcp">保存 MCP</button><button class="btn" id="refresh-mcp" type="button">连接测试</button><button class="btn primary" id="add-mcp" type="button">添加服务</button></div></div><div class="panel-body"><label class="switch compact" style="margin-bottom:12px"><span><b>启用 MCP</b></span><input type="checkbox" id="mcp_enabled"></label><div class="item-list" id="mcp-list"></div></div></div></section>
+        <section class="page" id="page-native">
+          <div class="panel">
+            <div class="panel-head"><div><h2>扩展能力</h2><p>为每种能力选择接口、模型和请求路径。接口未指定时自动选择，路径留空使用默认值。</p></div><button class="btn primary" id="save-native" type="button" disabled>保存设置</button></div>
+            <div class="panel-body" id="native-list"></div>
+          </div>
+        </section>
+        <section class="page" id="page-usage">
+          <div class="panel">
+            <div class="panel-head"><div><h2>用量与费用</h2><p>根据「模型服务」中的模型单价估算。未定价的请求只统计用量。</p></div>
+              <div class="actions date-range"><input type="date" id="usage-start" aria-label="开始日期"><span>至</span><input type="date" id="usage-end" aria-label="结束日期"><button class="btn" type="button" id="usage-fetch">查询</button></div>
+            </div>
+            <div class="panel-body">
+              <div id="usage-summary" class="metrics" aria-live="polite"></div>
+              <div class="actions usage-controls">
+                <div class="field"><select id="usage-group" aria-label="统计维度"><option value="date">按日期</option><option value="plugin">按插件</option><option value="task">按任务</option><option value="provider_id">按接口</option><option value="model">按模型</option><option value="operation">按操作</option></select></div>
+                <div class="field"><input type="search" id="usage-filter" aria-label="筛选统计结果" placeholder="搜索插件、接口、模型或操作"></div>
+              </div>
+              <div class="ops-table" id="usage-table"></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><h2>每日预算</h2><p>留空匹配全部，额度为 0 时不限。ai_companion 覆盖陪伴插件的全部任务，可按任务细分。设置费用上限前请配置模型单价。</p></div>
+              <div class="actions"><button class="btn" id="budget-add" type="button">新增规则</button><button class="btn primary" id="budget-save" type="button" disabled>保存预算</button></div>
+            </div>
+            <div class="panel-body"><datalist id="usage-tasks"></datalist><div class="ops-rows" id="budget-list" data-empty="暂未设置每日预算"></div></div>
+          </div>
+        </section>
+        <section class="page" id="page-knowledge">
+          <div class="panel">
+            <div class="panel-head"><div><h2>知识库</h2><p>按归属和集合名区分知识库。共享后，其他插件也可检索集合内容。</p></div><button class="btn primary" id="knowledge-new" type="button">导入文档</button></div>
+            <div class="panel-body"><div class="item-list" id="knowledge-list"></div></div>
+          </div>
+          <form class="panel work-panel" id="knowledge-import" hidden>
+            <div class="panel-head"><div><h2>导入文档</h2><p>导入会向向量接口发送文档内容并消耗 Token。可在「扩展能力」设置向量模型。</p></div><button class="btn" type="button" data-dismiss>收起</button></div>
+            <div class="panel-body form-stack">
+              <div class="grid two">
+                <div class="field"><label for="kb-owner">归属插件</label><input id="kb-owner" value="admin" required></div>
+                <div class="field"><label for="kb-name">集合名</label><input id="kb-name" required placeholder="例如 product_docs"></div>
+              </div>
+              <div class="field"><label for="kb-mode">输入格式</label><select id="kb-mode"><option value="plain">单篇文本或 Markdown</option><option value="json">JSON 数组或 JSONL</option></select></div>
+              <div class="field"><label for="kb-text">文档内容</label><textarea id="kb-text" required rows="6" placeholder="粘贴单篇文档，或导入多条 JSON / JSONL 记录"></textarea></div>
+              <div class="work-upload"><input type="file" id="kb-file" accept=".txt,.md,.json,.jsonl" aria-label="导入文档文件"><small>支持 TXT、Markdown、JSON、JSONL。每条记录包含 text，可附加 id 和 metadata。每次最多 256 篇。</small></div>
+              <label class="switch compact"><span><b>共享给其他插件</b></span><input id="kb-shared" type="checkbox"></label>
+              <div class="actions"><button class="btn primary" type="submit">确认导入</button><span class="work-feedback" role="status"></span></div>
+            </div>
+          </form>
+          <form class="panel work-panel" id="knowledge-query" hidden>
+            <div class="panel-head"><div><h2 id="kb-query-title">检索文档</h2><p>检索会调用向量模型。启用重排后将额外调用重排接口。</p></div><button class="btn" type="button" data-dismiss>收起</button></div>
+            <div class="panel-body form-stack">
+              <div class="kb-query-fields">
+                <div class="field"><label for="kb-query">检索内容</label><input id="kb-query" required placeholder="输入问题或关键词"></div>
+                <div class="field"><label for="kb-top">结果数</label><input id="kb-top" type="number" value="5" min="1" max="50" required></div>
+                <label class="switch compact"><span><b>重排</b></span><input type="checkbox" id="kb-rerank"></label>
+                <button class="btn primary" type="submit">检索</button>
+              </div>
+              <div class="work-feedback" role="status"></div><div class="item-list" id="kb-results"></div>
+            </div>
+          </form>
+        </section>
+        <section class="page" id="page-batches">
+          <div class="panel">
+            <div class="panel-head"><div><h2>批处理任务</h2><p>使用「扩展能力」配置的批处理接口。点击查询获取最新状态，当日批处理在取回结果时结算。</p></div><button class="btn primary" id="batch-new" type="button">新建任务</button></div>
+            <div class="panel-body"><div class="item-list" id="batch-list"></div></div>
+          </div>
+          <form class="panel work-panel" id="batch-submit" hidden>
+            <div class="panel-head"><div><h2>新建批处理任务</h2><p>提交后，任务内容将发送给服务商并按其标准计费。</p></div><button class="btn" data-dismiss type="button">收起</button></div>
+            <div class="panel-body form-stack">
+              <div class="grid two">
+                <div class="field"><label for="batch-owner">归属插件</label><input id="batch-owner" value="admin" required></div>
+                <div class="field"><label for="batch-mode">输入格式</label><select id="batch-mode"><option value="plain">每行一个问题</option><option value="json">JSON 数组或 JSONL</option></select></div>
+              </div>
+              <div class="field"><label for="batch-text">请求内容</label><textarea id="batch-text" rows="6" placeholder="每行填写一条独立的请求" required></textarea></div>
+              <div class="work-upload"><input id="batch-file" type="file" accept=".txt,.json,.jsonl" aria-label="导入批量请求文件"><small>每批最多 10,000 条请求。JSON 记录需包含 messages，可指定 custom_id。</small></div>
+              <div class="actions"><button class="btn primary" type="submit">提交任务</button><span role="status" class="work-feedback"></span></div>
+            </div>
+          </form>
+          <div class="panel work-panel" id="batch-output" hidden>
+            <div class="panel-head"><div><h2 id="batch-output-title">任务结果</h2><p id="batch-output-info"></p></div><div class="actions"><button class="btn primary" type="button" id="batch-export">下载 JSONL</button><button class="btn" data-dismiss type="button">收起</button></div></div>
+            <div class="panel-body"><div id="batch-results" class="item-list"></div></div>
+          </div>
+        </section>
+        <section class="page" id="page-test"><div class="panel"><div class="panel-head"><div><h2>流式接口测试</h2><p>上游 SSE 分片会立即显示，不等待完整响应</p></div></div><div class="panel-body"><div class="grid"><div class="field"><label>接口</label><select id="test-provider"></select></div><div class="field"><label>模型</label><select id="test-model"></select></div><div class="field"><label>临时运行时 Prompt</label><input id="test-runtime-prompt"></div></div><div class="field" style="margin-top:12px"><label>消息</label><textarea id="test-message">你好，请简短说明当前模型与可用能力。</textarea></div><div class="actions" style="margin-top:12px"><button class="btn primary" id="run-test" type="button">开始流式测试</button><button class="btn danger" id="interrupt-test" type="button">中断</button></div><pre class="result" id="test-result">等待运行</pre></div></div>
+          <div class="panel">
+            <div class="panel-head"><div><h2>上下文计数</h2><p>按上方接口、模型和消息计算。选择远程分词时会向对应接口发送文本。</p></div><button id="count-tokens" type="button" class="btn">计算 Token</button></div>
+            <div class="panel-body grid"><div class="field"><label for="test-max-tokens">测试输出 Token 上限</label><input id="test-max-tokens" type="number" min="1" max="131072" placeholder="默认 200"></div><div id="token-result" class="log-facts" role="status"></div></div>
+          </div>
+        </section>
         <section class="page" id="page-logs">
           <div class="metrics"><div class="metric primary"><span>日志总数</span><b id="log-total">0</b></div><div class="metric success"><span>成功率</span><b id="log-success-rate">0%</b></div><div class="metric warning"><span>平均耗时</span><b id="log-average">0ms</b></div></div>
           <div class="panel"><div class="panel-head"><div><h2>LLM 调用日志</h2><p>服务端分页读取摘要，详情仅在点击记录时加载</p></div><div class="actions"><button class="btn" id="log-refresh" type="button">刷新</button><button class="btn danger" id="log-clear" type="button">清空</button></div></div><div class="panel-body"><div class="log-filters"><select id="log-filter-status"><option value="">全部状态</option><option value="success">成功</option><option value="error">失败</option><option value="running">运行中</option></select><select id="log-filter-provider"><option value="">全部接口</option></select><input id="log-search" placeholder="搜索 Run ID、插件、模型或正文"></div><div class="log-table-wrap"><table class="log-table"><thead><tr><th>接口</th><th>模型</th><th>来源</th><th>类型</th><th>状态</th><th>流量</th><th>延迟</th><th>工具</th><th>时间</th></tr></thead><tbody id="log-list"><tr><td colspan="9" class="empty">暂无调用日志</td></tr></tbody></table></div><div class="log-pagination"><div class="actions"><button class="btn" id="log-prev" type="button">上一页</button><button class="btn" id="log-next" type="button">下一页</button></div><span id="log-page-info">第 1 / 1 页</span><label>每页 <select id="log-page-size"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select> 条</label></div></div></div>
@@ -80,6 +185,12 @@
   <div class="toast" id="toast"></div>
 <script>
 const panelIcons={'agent-tools':'<path d="m14 5 5 5M5 19l7-7M15 3a6 6 0 0 0-7 7L3 15a4 4 0 0 0 6 6l5-5a6 6 0 0 0 7-7l-4 4-6-6 4-4Z"/>',overview:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',providers:'<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6h.01M7 17h.01"/>',context:'<path d="M4 4h16v12H9l-5 4V4Z"/><path d="M8 8h8M8 12h5"/>',skills:'<path d="m12 3 3 6 6 3-6 3-3 6-3-6-6-3 6-3 3-6Z"/>',mcp:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M10 6h6a2 2 0 0 1 2 2v6M6 10v6a2 2 0 0 0 2 2h6"/>',test:'<path d="m8 4 12 8-12 8V4Z"/>',logs:'<path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/>'};
+Object.assign(panelIcons, {
+  native:'<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2 2m8 8 2 2M6 18l2-2m8-8 2-2"/><circle cx="12" cy="12" r="4"/>',
+  knowledge:'<path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/>',
+  batches:'<path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>',
+  usage:'<path d="M3 3v18h18M8 16v-5m5 5V6m5 10V9"/>'
+});
 document.querySelectorAll('.nav button').forEach(button=>{button.title=button.querySelector('span').textContent;const icon=button.querySelector('i');if(icon)icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(panelIcons[button.dataset.page]||panelIcons.tools)+'</svg>';});
 </script>
   <script type="module" src="/api/ext/ai-service/assets/app.js"></script>

@@ -645,7 +645,22 @@ html, body, body *, body *::before, body *::after {
     <fieldset class="settings-section"><legend>执行与上下文</legend>
 <div class="set-hint">接近上下文上限时，自动压缩早期记录并继续执行。历史轮数只影响带入新任务的对话。</div>
 <label class="switch-row"><input type="checkbox" id="dev_workflow_enabled"><span class="sw"></span><span class="sw-text"><b>计划 → 开发 → 验证流程</b></span></label>
-<div class="settings-grid"><div class="set-row"><label class="set-label" for="dev_temperature">采样温度（0–2）</label><input class="set-input" id="dev_temperature" type="number" min="0" max="2" step="0.1" required></div>
+<div class="set-row">
+  <label class="set-label" for="dev_reasoning_effort">推理强度</label>
+  <select class="set-select" id="dev_reasoning_effort">
+    <option value="">沿用中央 AI LLM 设置</option>
+    <option value="auto">跟随模型</option>
+    <option value="none">关闭或使用最低档</option>
+    <option value="minimal">极低（minimal）</option>
+    <option value="low">低（low）</option>
+    <option value="medium">中（medium）</option>
+    <option value="high">高（high）</option>
+    <option value="xhigh">极高（xhigh）</option>
+    <option value="max">最高（max）</option>
+  </select>
+  <div class="set-hint">适用于开发、分析和选定插件读取。AI LLM 1.7 起按模型能力调整档位，较高档位可能增加耗时和用量。</div>
+</div>
+<div class="settings-grid"><div class="set-row"><label class="set-label" for="dev_temperature">采样温度（0–2）</label><input class="set-input" id="dev_temperature" type="number" min="0" max="2" step="any" required></div>
 <div class="set-row"><label class="set-label" for="dev_history_limit">历史轮数（1–500）</label><input class="set-input" id="dev_history_limit" type="number" min="1" max="500" step="1" required></div>
 <div class="set-row"><label class="set-label" for="dev_tool_timeout">单工具超时秒数（5–600）</label><input class="set-input" id="dev_tool_timeout" type="number" min="5" max="600" step="1" required></div>
 <div class="set-row"><label class="set-label" for="dev_repeat_failure_limit">相同调用失败上限（1–10）</label><input class="set-input" id="dev_repeat_failure_limit" type="number" min="1" max="10" step="1" required></div></div></fieldset>
@@ -1030,8 +1045,24 @@ async function loadModels(){
   MODEL=list.includes(CFG.model_preference)?CFG.model_preference:'';sel.value=MODEL;
   $('#chatModel').textContent=MODEL||'自动模型';
 }
-async function saveAISelection(){const d=await (await api('/api/ext/aidev/config',{method:'POST',body:JSON.stringify({provider_id:CFG.provider_id||'',model_preference:MODEL||''})})).json();if(d.success)CFG=d.config||CFG;else throw new Error(d.error||'保存失败')}
-$('#modelSel').addEventListener('change',async e=>{MODEL=e.target.value;CFG.model_preference=MODEL;$('#chatModel').textContent=MODEL||'自动模型';try{await saveAISelection();toast('模型选择已保存')}catch(err){toast(err.message)}});
+async function saveAISelection(provider,model){
+  const site=$('#siteSel'), select=$('#modelSel');
+  site.disabled=select.disabled=true;
+  try{
+    const response=await api('/api/ext/aidev/config',{method:'POST',body:JSON.stringify({provider_id:provider||'',model_preference:model||''})});
+    const data=await response.json();
+    if(!response.ok||!data.success)throw new Error(data.error||'保存失败');
+    CFG=data.config||CFG;
+  }finally{
+    site.disabled=select.disabled=false;
+    fillSiteSelectors();
+    await loadModels();
+  }
+}
+$('#modelSel').addEventListener('change',async e=>{
+  try{await saveAISelection(CFG.provider_id,e.target.value);toast('模型选择已保存')}
+  catch(err){toast(err.message)}
+});
 
 /* 旧版独立提供方设置有意保持停用。 */
 if(false){
@@ -1212,7 +1243,7 @@ $('#settingsBtn').addEventListener('click',()=>{
   $('#centralSkills').checked=CFG.central_skills_enabled!==false;
   $('#centralMcp').checked=CFG.central_mcp_enabled!==false;
   $('#centralAgent').checked=CFG.central_agent_enabled!==false;
-  for(const key of ['temperature','history_limit','tool_timeout','repeat_failure_limit','system_prompt','chat_system_prompt'])$('#dev_'+key).value=CFG[key]??'';
+  for(const key of ['temperature','history_limit','tool_timeout','repeat_failure_limit','reasoning_effort','system_prompt','chat_system_prompt'])$('#dev_'+key).value=CFG[key]??'';
   $('#dev_workflow_enabled').checked=CFG.workflow_enabled!==false;
   $('#capabilityErr').textContent='';
   $('#capabilityModal').classList.add('show');
@@ -1226,10 +1257,11 @@ $('#capabilitySave').addEventListener('click',async()=>{
     for(const key of ['temperature','history_limit','tool_timeout','repeat_failure_limit']){
       const input=$('#dev_'+key);if(!input.checkValidity())throw new Error(input.previousElementSibling.textContent+'：请输入有效数值');payload[key]=Number(input.value);
     }
-    for(const key of ['system_prompt','chat_system_prompt'])payload[key]=$('#dev_'+key).value;
+    for(const key of ['reasoning_effort','system_prompt','chat_system_prompt'])payload[key]=$('#dev_'+key).value;
     const response=await api('/api/ext/aidev/config',{method:'POST',body:JSON.stringify(payload)});
     const data=await response.json();if(!data.success)throw new Error(data.error||'保存失败');
-    CFG=data.config||CFG;$('#capabilityModal').classList.remove('show');toast('中央能力设置已保存');
+    CFG=data.config||CFG;fillSiteSelectors();await loadModels();
+    $('#capabilityModal').classList.remove('show');toast('中央能力设置已保存');
   }catch(error){$('#capabilityErr').textContent=error.message;}finally{button.disabled=false;}
 });
 
@@ -1665,14 +1697,16 @@ function fillSiteSelectors(){
   const head=$('#siteSel');
   const providers=(CFG.shared_ai?.providers||[]).filter(p=>p.enabled);
   head.innerHTML='<option value="">自动接口</option>'+providers.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
-  head.value=providers.some(p=>p.id===CFG.provider_id)?CFG.provider_id:'';
+  if(CFG.provider_id&&!providers.some(p=>p.id===CFG.provider_id)){
+    CFG.provider_id='';CFG.model_preference='';
+  }
+  head.value=CFG.provider_id||'';
 }
 async function loadPresets(){
   fillSiteSelectors();
 }
 async function applyPreset(id){
-  CFG.provider_id=id||'';CFG.model_preference='';MODEL='';
-  fillSiteSelectors();await loadModels();await saveAISelection();
+  await saveAISelection(id,'');
   toast(id?'接口选择已保存':'已启用自动接口选择');
 }
 $('#siteSel').addEventListener('change',e=>applyPreset(e.target.value).catch(err=>toast(err.message)));
@@ -1720,10 +1754,19 @@ async function selectSession(id){
   await restoreTaskState();
 }
 async function delSession(id){
-  await api('/api/ext/aidev/sessions/delete',{method:'POST',body:JSON.stringify({session_id:id})});
-  delete HIST_CACHE[id];
-  if(id===SID){SID='';localStorage.removeItem('ai_dev_sid');}
-  loadSessions(true);
+  try{
+    const response=await api('/api/ext/aidev/sessions/delete',{method:'POST',body:JSON.stringify({session_id:id})});
+    const data=await response.json();
+    if(!response.ok||!data.success)throw new Error(data.error||'会话未删除，请刷新列表');
+    delete HIST_CACHE[id];
+    const current=id===SID;
+    if(current){
+      clearTaskTimer();activePayload=null;liveTurn=null;
+      setSendingState(false,'准备就绪');
+      SID='';localStorage.removeItem('ai_dev_sid');
+    }
+    await loadSessions(true,!current);
+  }catch(error){toast(error.message||'删除会话失败');}
 }
 function newRequestId(){return crypto.randomUUID?crypto.randomUUID():(Date.now().toString(36)+Math.random().toString(36).slice(2));}
 async function createSession(){
@@ -1824,7 +1867,7 @@ async function submitActiveTask(payload){
   try{d=await r.json();}catch(e){}
   if(!r.ok){
     const error=new Error(d.error||('HTTP '+r.status));
-    error.permanent=r.status>=400&&r.status<500;
+    error.permanent=d.retryable===false||(r.status>=400&&r.status<500);
     error.job=d;
     throw error;
   }
@@ -2226,12 +2269,15 @@ const composer=document.querySelector('.composer');
 async function send(){
   const text=inp.value.trim();const imgs=pendingImages.slice();const pluginFiles=pendingPluginFiles.map(f=>({...f}));
   if((!text&&!imgs.length&&!pluginFiles.length)||sending)return;
+  if($('#siteSel').disabled||$('#capabilitySave').disabled){toast('请等待设置保存完成');return;}
+  if(CFG.enabled===false){toast('请先在设置中启用 AI 开发');return;}
+  const selection={provider_id:$('#siteSel').value,model:$('#modelSel').value};
   setSendingState(true,SID?'正在提交…':'正在创建会话…');
   try{if(!SID)await createSession();}
   catch(e){setSendingState(false,'创建会话失败');toast(e.message||'创建会话失败');return;}
   const requestId=newRequestId();
   const submissionSid=SID;
-  const payload={session_id:submissionSid,message:text,model:MODEL,images:imgs,plugin_files:pluginFiles.map(({path,kind,role,source})=>({path,kind,role,source})),mode:($('#chatMode').value||'dev'),request_id:requestId};
+  const payload={session_id:submissionSid,message:text,...selection,images:imgs,plugin_files:pluginFiles.map(({path,kind,role,source})=>({path,kind,role,source})),mode:($('#chatMode').value||'dev'),request_id:requestId};
   activePayload=payload;
   localStorage.setItem('ai_dev_active_'+submissionSid,requestId);
   setSendingState(true,'正在提交…');
@@ -2298,7 +2344,7 @@ function rowEl(row){
   if(row.kind==='tool'){
     const st=row.status;dot=`<span class="ev-dot ${st}"></span>`;icn=ic('tool',16);name=row.name;
     time=(row.dur!=null?row.dur+'ms · ':'')+fmtTime(row.time);
-    badge=`<span class="ev-badge ${st==='ok'?'b-ok':st==='err'?'b-err':'b-run'}">${st==='ok'?ic('check',13):st==='err'?ic('x',13):'运行中'}</span>`;
+    badge=`<span class="ev-badge ${st==='ok'?'b-ok':st==='err'?'b-err':'b-run'}">${row.result?.cancelled?'已停止':st==='ok'?ic('check',13):st==='err'?ic('x',13):'运行中'}</span>`;
     if(row.result&&row.result.change)body+=changeHtml([row]);
     if(row.args!=null)body+=`<div class="lbl">参数</div><pre>${esc(typeof row.args==='string'?row.args:JSON.stringify(row.args,null,2))}</pre>`;
     if(row.result!=null)body+=`<div class="lbl">结果</div><pre>${esc(typeof row.result==='string'?row.result:JSON.stringify(row.result,null,2))}</pre>`;

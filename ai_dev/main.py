@@ -21,7 +21,7 @@ __module_meta__ = {
     "name": "AI开发与框架管理",
     "author": "冷曦",
     "description": "支持插件开发、框架管理和通过 WebSocket、MCP、HTTP 连接外部 AI。内置对话需启用 AI LLM。",
-    "version": "2.10.1",
+    "version": "2.10.2",
     "github": "https://github.com/ElainaCore/Elainabot_v2-modules",
 }
 
@@ -98,9 +98,9 @@ async def setup(ctx):
     legacy_data = _legacy_data_dir(app)
     data_dir = Path(ctx.data_dir).resolve()
     await asyncio.to_thread(_migrate_legacy_settings, data_dir, legacy_data)
-    store = getattr(app, "_ai_dev_store", None)
+    store = getattr(app, webpanel.STORE_ATTRIBUTE, None)
     if store is None or Path(store._data_dir).resolve() != data_dir:
-        setattr(app, "_ai_dev_store", await asyncio.to_thread(AIStore, str(data_dir)))
+        setattr(app, webpanel.STORE_ATTRIBUTE, await asyncio.to_thread(AIStore, str(data_dir)))
 
     # 模块可能由有机器人绑定的插件启用，路由与中央能力任务应由模块持有。
     with use_plugin_scope(None):
