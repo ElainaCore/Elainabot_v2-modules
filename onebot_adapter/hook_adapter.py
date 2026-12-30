@@ -11,7 +11,7 @@ from collections.abc import Callable, Coroutine
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
-from modules.onebot_adapter.lib.task_group import BoundedTasks
+from .lib.task_group import BoundedTasks
 
 if TYPE_CHECKING:
     from core.application import Application
@@ -27,6 +27,7 @@ class HookAdapter:
 
     _log: Any
     _bm: Application | None
+    _patched: Callable[..., Coroutine[Any, Any, None]] | None
     _original_on_event: Callable[..., Coroutine[Any, Any, None]] | None
 
     def __init__(self, log: Any) -> None:

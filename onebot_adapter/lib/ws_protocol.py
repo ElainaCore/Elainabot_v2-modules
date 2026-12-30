@@ -13,7 +13,7 @@ import re
 import time
 from typing import Any
 
-from modules.onebot_adapter.lib.task_group import BoundedTasks
+from ..lib.task_group import BoundedTasks
 
 _B64_RE = re.compile(r'(base64://|"base64://|data:image[^,]*,)[A-Za-z0-9+/=]{64,}')
 

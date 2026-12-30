@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from modules.onebot_adapter.lib.event_converter.segments import MessageSegmentConverter
+from ...lib.event_converter.segments import MessageSegmentConverter
 
 
 class MessageEventConverter:

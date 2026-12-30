@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.actions import (
+from .action_context import ActionContext
+from .actions import (
     CanSendImageAction,
     CanSendRecordAction,
     DeleteMessageAction,
@@ -26,8 +26,8 @@ from modules.onebot_adapter.actions import (
     SetGroupAddRequestAction,
     SetGroupBanAction,
 )
-from modules.onebot_adapter.base_action import BaseAction
-from modules.onebot_adapter.response_builder import ResponseBuilder
+from .base_action import BaseAction
+from .response_builder import ResponseBuilder
 
 
 class ActionRegistry:

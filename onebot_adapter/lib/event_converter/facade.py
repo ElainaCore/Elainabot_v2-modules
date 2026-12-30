@@ -1,8 +1,8 @@
 """Facade composing the OneBot event conversion strategies."""
 
-from modules.onebot_adapter.lib.event_converter.lifecycle import LifecycleEventConverter
-from modules.onebot_adapter.lib.event_converter.message import MessageEventConverter
-from modules.onebot_adapter.lib.event_converter.segments import MessageSegmentConverter
+from ...lib.event_converter.lifecycle import LifecycleEventConverter
+from ...lib.event_converter.message import MessageEventConverter
+from ...lib.event_converter.segments import MessageSegmentConverter
 
 
 class EventConverter:

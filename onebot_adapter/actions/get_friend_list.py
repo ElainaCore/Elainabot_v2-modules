@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from modules.onebot_adapter.base_action import BaseAction
+from ..base_action import BaseAction
 
 
 class GetFriendListAction(BaseAction):
@@ -12,7 +12,10 @@ class GetFriendListAction(BaseAction):
 
     async def execute(self, params: dict[str, Any], echo: str | None = None) -> dict[str, Any]:
         friends = []
-        for qq_id in await self._ctx.id_mapper.list_ids('user'):
+        mapper = self._ctx.id_mapper
+        if mapper is None:
+            return self._fail('ID 映射器不可用', echo=echo)
+        for qq_id in await mapper.list_ids('user'):
             friends.append(
                 {
                     'user_id': qq_id,

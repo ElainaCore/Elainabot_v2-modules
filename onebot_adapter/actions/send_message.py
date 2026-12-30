@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.base_action import BaseAction
-from modules.onebot_adapter.payload import MessageSenderService, ParsedMessage, SegmentParser
+from ..action_context import ActionContext
+from ..base_action import BaseAction
+from ..payload import MessageSenderService, ParsedMessage, SegmentParser
 
 
 class SendMessageAction(BaseAction):
@@ -74,7 +74,10 @@ class SendMessageAction(BaseAction):
         # ---- 4. ID 映射 ----
         id_type = 'group' if is_group else 'user'
         if isinstance(raw_id, int):
-            real_id = await self._ctx.id_mapper.to_openid_by_type(int(raw_id), id_type)
+            mapper = self._ctx.id_mapper
+            if mapper is None:
+                return self._fail('ID 映射器不可用', echo=echo)
+            real_id = await mapper.to_openid_by_type(int(raw_id), id_type)
         else:
             real_id = raw_id
         if not real_id:

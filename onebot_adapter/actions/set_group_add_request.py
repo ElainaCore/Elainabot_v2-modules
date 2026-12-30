@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.base_action import BaseAction
-from modules.onebot_adapter.lib.group_join_request_flag import GroupJoinRequestFlagCodec
+from ..action_context import ActionContext
+from ..base_action import BaseAction
+from ..lib.group_join_request_flag import GroupJoinRequestFlagCodec
 
 
 class SetGroupAddRequestAction(BaseAction):

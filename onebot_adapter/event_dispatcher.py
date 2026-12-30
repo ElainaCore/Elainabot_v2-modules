@@ -9,8 +9,9 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 from core.base.cache import ExpiringCache
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.lib.event_converter import convert_lifecycle_event, convert_message_event
+
+from .action_context import ActionContext
+from .lib.event_converter import convert_lifecycle_event, convert_message_event
 
 
 class GroupNameResolver:
@@ -30,9 +31,10 @@ class GroupNameResolver:
         self.cache = cache if cache is not None else ExpiringCache(4096, adaptive=True)
         self.locks = locks if locks is not None else WeakValueDictionary()
 
-    def _lookup(self, key):
+    def _lookup(self, key: tuple[str, str]) -> str | None:
         if isinstance(self.cache, ExpiringCache):
-            return self.cache.get(key)
+            value = self.cache.get(key)
+            return value if isinstance(value, str) else None
         # 保留调用方注入旧版字典时的元组格式。
         cached = self.cache.get(key)
         return cached[1] if cached and cached[0] > time.monotonic() else None

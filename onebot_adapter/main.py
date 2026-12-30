@@ -33,8 +33,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from modules.onebot_adapter import web_panel
-from modules.onebot_adapter.adapter import OneBotAdapter
+from . import web_panel
+from .adapter import OneBotAdapter
 
 if TYPE_CHECKING:
     from core.module.manager import ModuleContext
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 __module_meta__ = {
     'name': 'OneBot 适配器',
     'description': 'OneBot 11 协议适配器, 将消息/事件推送到外部机器人框架',
-    'version': '2.0.1',
+    'version': '2.0.2',
     'author': 'Elaina',
 }
 

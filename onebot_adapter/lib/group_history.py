@@ -7,7 +7,8 @@ from datetime import datetime
 from typing import Any
 
 from core.message.event import Event
-from modules.onebot_adapter.lib.event_converter import convert_message_event
+
+from ..lib.event_converter import convert_message_event
 
 
 class GroupHistorySerializer:
@@ -80,7 +81,8 @@ class GroupHistorySerializer:
         message['raw_ref_id'] = str(row.get('reference_id') or message.get('raw_ref_id') or '')
         reply_id = self._extract_reply_id(raw)
         if reply_id:
-            segments = message.get('message') if isinstance(message.get('message'), list) else []
+            raw_segments = message.get('message')
+            segments = raw_segments if isinstance(raw_segments, list) else []
             message['message'] = [
                 {'type': 'reply', 'data': {'id': reply_id}},
                 *(

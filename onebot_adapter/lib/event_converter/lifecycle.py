@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from modules.onebot_adapter.lib.group_join_request_flag import GroupJoinRequestFlagCodec
+from ...lib.group_join_request_flag import GroupJoinRequestFlagCodec
 
 
 class LifecycleEventConverter:

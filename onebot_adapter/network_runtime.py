@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.config import OneBotConfig
-from modules.onebot_adapter.lib.http_server import OneBotHTTPServer
-from modules.onebot_adapter.lib.http_webhook import OneBotHTTPWebhook
-from modules.onebot_adapter.lib.ws_server import OneBotWSServer
+from .action_context import ActionContext
+from .config import OneBotConfig
+from .lib.http_server import OneBotHTTPServer
+from .lib.http_webhook import OneBotHTTPWebhook
+from .lib.ws_server import OneBotWSServer
 
 
 class OneBotNetworkRuntime:

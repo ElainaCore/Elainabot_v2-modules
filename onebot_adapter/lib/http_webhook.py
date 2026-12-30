@@ -16,7 +16,8 @@ import hmac
 import json
 
 import aiohttp
-from modules.onebot_adapter.lib.task_group import BoundedTasks
+
+from ..lib.task_group import BoundedTasks
 
 
 class OneBotHTTPWebhook:

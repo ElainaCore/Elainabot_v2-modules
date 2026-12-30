@@ -31,7 +31,9 @@ import tempfile
 from contextlib import asynccontextmanager
 
 import psutil
+
 from core.base.logger import EXTENSION, get_logger
+
 from ..base import IdleEngine
 
 log = get_logger(EXTENSION, 'Playwright')

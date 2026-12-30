@@ -4,10 +4,10 @@ The package keeps the original module-level callables while exposing reusable
 object-oriented conversion strategies.
 """
 
-from modules.onebot_adapter.lib.event_converter.facade import EventConverter
-from modules.onebot_adapter.lib.event_converter.lifecycle import LifecycleEventConverter
-from modules.onebot_adapter.lib.event_converter.message import MessageEventConverter
-from modules.onebot_adapter.lib.event_converter.segments import MessageSegmentConverter
+from ...lib.event_converter.facade import EventConverter
+from ...lib.event_converter.lifecycle import LifecycleEventConverter
+from ...lib.event_converter.message import MessageEventConverter
+from ...lib.event_converter.segments import MessageSegmentConverter
 
 __all__ = [
     'EventConverter',

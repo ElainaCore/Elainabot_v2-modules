@@ -19,8 +19,8 @@ from typing import Any
 from core.message._http import MessageType
 from core.message.keyboard import convert_simple_ark_data
 from core.message.sender import MessageSender
-from modules.onebot_adapter.payload.payload_converter import PayloadConverter
 
+from ..payload.payload_converter import PayloadConverter
 from .segment_parser import ParsedMessage
 
 
@@ -133,7 +133,8 @@ class MessageSenderService:
             }
         )
         func = sender.send_to_group if group_id else sender.send_to_user
-        return await func(target, **kwargs)
+        ok, data, payload = await func(target, **kwargs)
+        return ok, data, payload
 
     @staticmethod
     def _normalize_ark_call(parsed: ParsedMessage) -> tuple[Any, Any, Any]:
@@ -173,7 +174,7 @@ class MessageSenderService:
         parsed: ParsedMessage,
         content: str,
         **kwargs,
-    ):
+    ) -> tuple[bool, Any, dict[str, Any]]:
         kwargs |= PayloadConverter.convert(content)
         if parsed.buttons:
             kwargs['buttons'] = parsed.buttons

@@ -18,9 +18,11 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 
-from core.base.logger import EXTENSION, get_logger
-from ..base import IdleEngine
 from modules.renderer.pil.worker import execute
+
+from core.base.logger import EXTENSION, get_logger
+
+from ..base import IdleEngine
 
 log = get_logger(EXTENSION, 'PIL渲染池')
 

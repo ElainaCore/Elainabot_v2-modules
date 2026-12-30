@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 from core.message.response import extract_message_id, extract_reference_id
 from core.message.sender import MessageSender
-from modules.onebot_adapter.lib.id_mapper import IDMapper
+
+from .lib.id_mapper import IDMapper
 
 if TYPE_CHECKING:
     from core.application import Application

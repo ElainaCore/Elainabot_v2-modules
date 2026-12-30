@@ -5,8 +5,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.response_builder import ResponseBuilder
+from .action_context import ActionContext
+from .response_builder import ResponseBuilder
 
 
 class BaseAction(ABC):

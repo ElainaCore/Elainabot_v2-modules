@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.base_action import BaseAction
+from ..action_context import ActionContext
+from ..base_action import BaseAction
 
 
 class DeleteMessageAction(BaseAction):

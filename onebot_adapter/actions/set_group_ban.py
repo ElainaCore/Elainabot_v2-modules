@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from modules.onebot_adapter.base_action import BaseAction
+from ..base_action import BaseAction
 
 
 class SetGroupBanAction(BaseAction):

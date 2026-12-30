@@ -15,7 +15,7 @@ from aiohttp import web
 from core.plugin.web_pages import register_page, register_route, unregister_page, unregister_route
 
 if TYPE_CHECKING:
-    from modules.onebot_adapter.adapter import OneBotAdapter
+    from .adapter import OneBotAdapter
 
 PAGE_KEY = 'onebot-network'
 API_PATH = '/api/ext/onebot/network'

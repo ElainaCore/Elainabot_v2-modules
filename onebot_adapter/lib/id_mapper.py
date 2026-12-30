@@ -93,7 +93,7 @@ class IDMapper:
         query = 'SELECT qq_id FROM id_map WHERE openid=? AND id_type=?'
         row = db.execute(query, key).fetchone()
         if row:
-            return row[0]
+            return int(row[0])
         # 唯一性由数据库保证，缓存只包含最近使用的映射。
         with db:
             for _ in range(100):
@@ -106,7 +106,7 @@ class IDMapper:
                     return qq_id
                 row = db.execute(query, key).fetchone()
                 if row:
-                    return row[0]
+                    return int(row[0])
         raise RuntimeError(f'无法为 {key} 分配 QQ 号')
 
     async def to_qq(self, openid: str, id_type: str = 'user') -> int:
@@ -125,7 +125,8 @@ class IDMapper:
             return self._cache_fwd[key]
 
     def _reverse(self, qq_id: int) -> tuple[str, str] | None:
-        return self._connection.execute('SELECT openid, id_type FROM id_map WHERE qq_id=?', (qq_id,)).fetchone()
+        row = self._connection.execute('SELECT openid, id_type FROM id_map WHERE qq_id=?', (qq_id,)).fetchone()
+        return (row[0], row[1]) if row else None
 
     async def to_openid(self, qq_id: int) -> tuple[str, str] | None:
         key = self._cache_rev.get(qq_id)
@@ -151,4 +152,5 @@ class IDMapper:
     async def list_ids(self, id_type: str) -> list[int]:
         """列表必须包含所有已持久化的映射，包括尚未访问及已淘汰的 ID。"""
         async with self._lock:
-            return await finish_in_thread(self._list_ids, id_type)
+            ids: list[int] = await finish_in_thread(self._list_ids, id_type)
+            return ids

@@ -7,10 +7,10 @@
   - MessageSenderService: 统一消息发送
 """
 
-from modules.onebot_adapter.payload.image_decoder import ImageDecoder
-from modules.onebot_adapter.payload.message_sender_service import MessageSenderService
-from modules.onebot_adapter.payload.payload_converter import PayloadConverter
-from modules.onebot_adapter.payload.segment_parser import ParsedMessage, SegmentParser
+from ..payload.image_decoder import ImageDecoder
+from ..payload.message_sender_service import MessageSenderService
+from ..payload.payload_converter import PayloadConverter
+from ..payload.segment_parser import ParsedMessage, SegmentParser
 
 __all__ = [
     'ImageDecoder',

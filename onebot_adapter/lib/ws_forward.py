@@ -7,7 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
-from modules.onebot_adapter.lib.ws_protocol import WSConnection, WSConnectionHub
+from ..lib.ws_protocol import WSConnection, WSConnectionHub
 
 # aiohttp 路由注册后无法移除。路由处理器通过表查找当前 facade，支持配置热更新。
 # 框架重载模块会重新导入本文件；已冻结的应用仍使用首次注册的处理器。

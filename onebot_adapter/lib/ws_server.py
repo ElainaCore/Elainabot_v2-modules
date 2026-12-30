@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from modules.onebot_adapter.lib import ws_forward, ws_protocol
-from modules.onebot_adapter.lib.ws_forward import ForwardWebSocketServer
-from modules.onebot_adapter.lib.ws_protocol import WSConnection as _WSWrapper
-from modules.onebot_adapter.lib.ws_protocol import WSConnectionHub
-from modules.onebot_adapter.lib.ws_reverse import ReverseWebSocketClient
+from ..lib import ws_forward, ws_protocol
+from ..lib.ws_forward import ForwardWebSocketServer
+from ..lib.ws_protocol import WSConnection as _WSWrapper
+from ..lib.ws_protocol import WSConnectionHub
+from ..lib.ws_reverse import ReverseWebSocketClient
 
 # 兼容旧模块中可导入的内部符号，路由表本身仍由正向传输层维护。
 _ROUTE_TABLE = ws_forward.ROUTE_TABLE

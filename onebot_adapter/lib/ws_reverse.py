@@ -7,7 +7,7 @@ from typing import Any
 
 import aiohttp
 
-from modules.onebot_adapter.lib.ws_protocol import WSConnection, WSConnectionHub
+from ..lib.ws_protocol import WSConnection, WSConnectionHub
 
 
 class ReverseWebSocketClient:

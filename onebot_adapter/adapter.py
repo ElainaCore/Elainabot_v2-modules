@@ -8,22 +8,23 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from modules.onebot_adapter.action_context import ActionContext
-from modules.onebot_adapter.action_registry import ActionRegistry
-from modules.onebot_adapter.config import OneBotConfig
-from modules.onebot_adapter.event_dispatcher import GroupNameResolver, OneBotEventDispatcher
-from modules.onebot_adapter.hook_adapter import HookAdapter
-from modules.onebot_adapter.lib.id_mapper import IDMapper
-from modules.onebot_adapter.network_runtime import OneBotNetworkRuntime
-from modules.onebot_adapter.response_builder import ResponseBuilder
+from .action_context import ActionContext
+from .action_registry import ActionRegistry
+from .config import OneBotConfig
+from .event_dispatcher import GroupNameResolver, OneBotEventDispatcher
+from .hook_adapter import HookAdapter
+from .lib.id_mapper import IDMapper
+from .network_runtime import OneBotNetworkRuntime
+from .response_builder import ResponseBuilder
 
 if TYPE_CHECKING:
     from core.application import Application
     from core.message.event import Event
     from core.module.manager import ModuleContext
-    from modules.onebot_adapter.lib.http_server import OneBotHTTPServer
-    from modules.onebot_adapter.lib.http_webhook import OneBotHTTPWebhook
-    from modules.onebot_adapter.lib.ws_server import OneBotWSServer
+
+    from .lib.http_server import OneBotHTTPServer
+    from .lib.http_webhook import OneBotHTTPWebhook
+    from .lib.ws_server import OneBotWSServer
 
 
 class OneBotAdapter:
@@ -108,7 +109,7 @@ class OneBotAdapter:
         self.log.info('网络配置已重新应用')
 
     def network_status(self) -> dict[str, Any]:
-        runtime = getattr(self, '_network_runtime', None)
+        runtime: OneBotNetworkRuntime | None = getattr(self, '_network_runtime', None)
         if runtime is not None:
             return runtime.status()
         ws_status = self.ws_server.status() if self.ws_server else {'forward': {}, 'reverse': {}}
@@ -170,7 +171,7 @@ class OneBotAdapter:
         try:
             from core.base.config import cfg
 
-            return cfg.get('settings', 'server.port', 5001)
+            return int(cfg.get('settings', 'server.port', 5001))
         except Exception:
             return 5001
 
@@ -184,7 +185,7 @@ class OneBotAdapter:
         )
 
     async def _start_network(self) -> None:
-        runtime = getattr(self, '_network_runtime', None)
+        runtime: OneBotNetworkRuntime | None = getattr(self, '_network_runtime', None)
         if runtime is None:
             runtime = self._create_network_runtime()
             self._network_runtime = runtime
@@ -192,7 +193,7 @@ class OneBotAdapter:
         self._sync_network_handles()
 
     async def _stop_network(self) -> None:
-        runtime = getattr(self, '_network_runtime', None)
+        runtime: OneBotNetworkRuntime | None = getattr(self, '_network_runtime', None)
         if runtime is not None:
             await runtime.stop()
             self._sync_network_handles()

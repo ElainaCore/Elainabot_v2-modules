@@ -22,7 +22,7 @@ class OneBotHTTPServer:
 
     __slots__ = ('_entries', '_on_action', '_log', '_debug', '_routes')
 
-    def __init__(self, *, entries, on_action, log, debug=False):
+    def __init__(self, *, entries: list[dict] | None, on_action, log, debug=False):
         # [{'name': str, 'path': str, 'token': str, 'appid': str, 'enable': bool}]
         self._entries = entries or []
         self._on_action = on_action

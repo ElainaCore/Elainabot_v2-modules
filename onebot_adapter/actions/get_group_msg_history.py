@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from modules.onebot_adapter.base_action import BaseAction
-from modules.onebot_adapter.lib.group_history import GroupHistorySerializer
+from ..base_action import BaseAction
+from ..lib.group_history import GroupHistorySerializer
 
 
 class GetGroupMessageHistoryAction(BaseAction):
